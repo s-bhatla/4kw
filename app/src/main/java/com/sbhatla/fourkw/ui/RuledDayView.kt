@@ -70,6 +70,9 @@ private val PhoneWidth = 4.dp
 private val ColumnGap = 8.dp
 private val KeyHeight = 26.dp
 
+/** Quarter hours of open ruler drawn after now. */
+private const val AHEAD_ROWS = 6
+
 /** Space under the last line so the detail panel never covers it. */
 private val BottomRoom = 140.dp
 
@@ -99,8 +102,9 @@ internal fun RuledDayView(day: DayView, onAnswer: (GapInfo) -> Unit, onEdit: (Ed
     }
     val firstIndex = slices.first().index
     val dayRows = (day.window.durationMs / RuledDay.SLICE_MS).toInt()
-    // Today keeps drawing the rest of the day as bare ruler: open time, not unknown time.
-    val rowCount = if (day.isToday) dayRows - firstIndex else slices.size
+    // Today shows a short stretch of bare ruler past now (open time, not unknown time), not the whole
+    // remaining day: a scroll or fold never lands in hours of empty future.
+    val rowCount = if (day.isToday) minOf(dayRows - firstIndex, slices.size + AHEAD_ROWS) else slices.size
     val minuteOfRow = remember(day.window, firstIndex, rowCount) {
         IntArray(rowCount) {
             val local = Instant.ofEpochMilli(day.window.start + (firstIndex + it) * RuledDay.SLICE_MS).atZone(zone)
