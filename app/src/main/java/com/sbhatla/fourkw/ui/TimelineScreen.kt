@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +61,7 @@ import com.sbhatla.fourkw.domain.HOUR
 import com.sbhatla.fourkw.domain.Interval
 import com.sbhatla.fourkw.domain.MINUTE
 import com.sbhatla.fourkw.util.Format
+import kotlinx.coroutines.flow.first
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -170,8 +172,15 @@ private fun DayLanes(day: DayView, onBlock: (Block) -> Unit, onGap: (GapInfo) ->
     val scroll = rememberScrollState()
     val density = LocalDensity.current
     LaunchedEffect(day.date) {
-        val target = if (day.isToday) MinuteHeight * observedMinutes - 320.dp else 0.dp
-        scroll.scrollTo(with(density) { target.toPx() }.toInt().coerceAtLeast(0))
+        // maxValue is 0 until the 24h column is measured; scrolling earlier would clamp to the top.
+        snapshotFlow { scroll.maxValue }.first { it > 0 }
+        if (day.isToday) {
+            // Keep the now-marker about two thirds down whatever space the lanes actually get.
+            val nowPx = with(density) { (MinuteHeight * observedMinutes).toPx() }.toInt()
+            scroll.scrollTo((nowPx - scroll.viewportSize * 2 / 3).coerceAtLeast(0))
+        } else {
+            scroll.scrollTo(0)
+        }
     }
     val gridColor = MaterialTheme.colorScheme.outlineVariant
 
