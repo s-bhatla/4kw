@@ -34,7 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
@@ -69,6 +69,9 @@ private val LabelWidth = 136.dp
 private val PhoneWidth = 4.dp
 private val ColumnGap = 8.dp
 private val KeyHeight = 26.dp
+
+/** Minutes per line: unknown and pending lines are drawn as exactly this many dots, one per minute. */
+private const val DOTS_PER_LINE = 15
 
 /** Quarter hours of open ruler drawn after now. */
 private const val AHEAD_ROWS = 6
@@ -123,7 +126,6 @@ internal fun RuledDayView(day: DayView, onAnswer: (GapInfo) -> Unit, onEdit: (Ed
     val nowLabel = remember(day.observedUntil, day.isToday) {
         if (day.isToday) measurer.measure("NOW ${Format.time(day.observedUntil, zone)}", Mono.Tiny.copy(color = Ink.Text)) else null
     }
-    val dashes = remember(density) { with(density) { PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx())) } }
     val descriptions = remember(runs) { runs.map { runDescription(it, slices, zone) } }
 
     var selected by remember(day.date) { mutableStateOf<Run?>(null) }
@@ -149,7 +151,7 @@ internal fun RuledDayView(day: DayView, onAnswer: (GapInfo) -> Unit, onEdit: (Ed
             Box(Modifier.fillMaxWidth().height(KeyHeight + RowHeight * rowCount + BottomRoom)) {
                 LinesKey()
                 Canvas(Modifier.fillMaxSize().graphicsLayer()) {
-                    drawDay(day, slices, runs, labels, hourLabels, nowLabel, minuteOfRow, firstIndex, selected, dashes)
+                    drawDay(day, slices, runs, labels, hourLabels, nowLabel, minuteOfRow, firstIndex, selected)
                 }
                 runs.forEachIndexed { i, run ->
                     val description = descriptions[i]
@@ -182,7 +184,6 @@ private fun DrawScope.drawDay(
     minuteOfRow: IntArray,
     firstIndex: Int,
     selected: Run?,
-    dashes: PathEffect,
 ) {
     val rowPx = RowHeight.toPx()
     val top = KeyHeight.toPx()
@@ -212,6 +213,10 @@ private fun DrawScope.drawDay(
     }
 
     // Lines: each slice draws only its own share of its quarter hour (late start, or now).
+    // Unknown and pending time is one dot per minute; a minute is drawn when its centre is covered.
+    val unknownDots = ArrayList<Offset>()
+    val pendingDots = ArrayList<Offset>()
+    val dotPitch = lineSpan / DOTS_PER_LINE
     slices.forEachIndexed { i, slice ->
         val boundary = day.window.start + slice.index * RuledDay.SLICE_MS
         val from = ((slice.interval.start - boundary).toFloat() / RuledDay.SLICE_MS).coerceIn(0f, 1f)
@@ -224,14 +229,23 @@ private fun DrawScope.drawDay(
                 val cap = 1.5.dp.toPx()
                 drawLine(slice.category!!.color, Offset(x0 + cap, cy), Offset(x1 - cap, cy), 3.dp.toPx(), StrokeCap.Round)
             }
-            SliceKind.UNKNOWN -> drawLine(Ink.Unknown, Offset(x0, cy), Offset(x1, cy), 2.dp.toPx(), pathEffect = dashes)
-            SliceKind.PENDING -> drawLine(Ink.Red, Offset(x0, cy), Offset(x1, cy), 2.dp.toPx(), pathEffect = dashes)
+            SliceKind.UNKNOWN, SliceKind.PENDING -> {
+                val dots = if (slice.kind == SliceKind.PENDING) pendingDots else unknownDots
+                for (m in 0 until DOTS_PER_LINE) {
+                    val centre = (m + 0.5f) / DOTS_PER_LINE
+                    if (centre >= from && centre <= to) dots += Offset(lineLeft + dotPitch * (m + 0.5f), cy)
+                }
+            }
         }
         if (slice.phoneMs > 0) {
             val h = (rowPx * slice.phoneMs / RuledDay.SLICE_MS).coerceIn(3.dp.toPx(), rowPx)
             drawRect(Category.PHONE.color, Offset(phoneLeft, cy - h / 2), Size(PhoneWidth.toPx(), h))
         }
     }
+
+    val dotSize = 2.5.dp.toPx()
+    drawPoints(unknownDots, PointMode.Points, Ink.Unknown, dotSize, StrokeCap.Round)
+    drawPoints(pendingDots, PointMode.Points, Ink.Red, dotSize, StrokeCap.Round)
 
     // Labels at the start of each run.
     runs.forEachIndexed { i, run ->
@@ -301,7 +315,7 @@ private fun LinesKey() {
         Modifier.fillMaxWidth().height(KeyHeight).padding(start = Gutter + RulerWidth + ColumnGap, end = Gutter, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("One line per 15 min", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = Ink.Text3)
+        Text("Line = 15 min · dot = 1 min", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = Ink.Text3)
         Text("Phone in use", style = MaterialTheme.typography.labelSmall, color = Ink.Text3, modifier = Modifier.padding(end = 6.dp))
         Box(Modifier.width(PhoneWidth).height(10.dp).background(Category.PHONE.color))
     }
