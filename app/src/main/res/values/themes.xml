@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.FourKw" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.FourKw" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+    </style>
+    <color name="ground">#FF0E0E0F</color>
     <color name="launcher_background">#FF1F2430</color>
 </resources>

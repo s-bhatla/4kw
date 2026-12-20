@@ -1,0 +1,95 @@
+package com.sbhatla.fourkw.domain
+
+enum class SliceKind { LIFE, UNKNOWN, PENDING }
+
+/**
+ * One ruled line of the day: a fixed slice of time, coloured by whatever held most of it.
+ * Consecutive slices with the same meaning form a run; the run's first slice carries its label.
+ */
+data class Slice(
+    val index: Int,
+    val interval: Interval,
+    val kind: SliceKind,
+    val category: Category?,
+    /** The block that dominates this slice, when [kind] is LIFE. */
+    val block: Block?,
+    /** The pending question covering this slice, when [kind] is PENDING. */
+    val gap: GapInfo?,
+    /** Phone use inside this slice. */
+    val phoneMs: Long,
+    val runId: Int,
+    val runStart: Boolean,
+    val runEnd: Boolean,
+    /** Precise extent of the run (block or gap boundaries, not slice-rounded). */
+    val run: Interval,
+    /** The run reaches the present moment and is still going. */
+    val ongoing: Boolean,
+)
+
+object RuledDay {
+    const val SLICE_MS: Long = 15 * MINUTE
+
+    /** Slices from the first observed slice to now (today) or the end of the day. */
+    fun slices(day: DayView): List<Slice> {
+        if (day.observedUntil <= day.observedFrom) return emptyList()
+        val origin = day.window.start
+        val first = ((day.observedFrom - origin) / SLICE_MS).toInt()
+        val last = ((day.observedUntil - 1 - origin) / SLICE_MS).toInt()
+
+        data class Raw(val interval: Interval, val kind: SliceKind, val block: Block?, val gap: GapInfo?, val phoneMs: Long)
+
+        val raws = (first..last).map { i ->
+            // The first line starts when observation did, not at its quarter-hour boundary.
+            val slice = Interval(maxOf(origin + i * SLICE_MS, day.observedFrom), minOf(origin + (i + 1) * SLICE_MS, day.observedUntil))
+            val gap = day.pendingGaps.maxByOrNull { it.interval.intersect(slice)?.durationMs ?: 0 }
+                ?.takeIf { (it.interval.intersect(slice)?.durationMs ?: 0) * 2 >= slice.durationMs }
+            val block = day.life.maxByOrNull { it.interval.intersect(slice)?.durationMs ?: 0 }
+                ?.takeIf { (it.interval.intersect(slice)?.durationMs ?: 0) * 2 >= slice.durationMs }
+            val kind = when {
+                gap != null -> SliceKind.PENDING
+                block != null -> SliceKind.LIFE
+                else -> SliceKind.UNKNOWN
+            }
+            val phoneMs = day.phoneSessions.sumOf { it.intersect(slice)?.durationMs ?: 0 }
+            Raw(slice, kind, block.takeIf { gap == null }, gap, phoneMs)
+        }
+
+        fun sameRun(a: Raw, b: Raw) = a.kind == b.kind && when (a.kind) {
+            SliceKind.LIFE -> a.block!!.category == b.block!!.category && a.block.label == b.block.label && a.block.source == b.block.source
+            SliceKind.PENDING -> a.gap == b.gap
+            SliceKind.UNKNOWN -> true
+        }
+
+        val runIds = IntArray(raws.size)
+        for (i in 1 until raws.size) runIds[i] = if (sameRun(raws[i - 1], raws[i])) runIds[i - 1] else runIds[i - 1] + 1
+
+        val runExtent = raws.indices.groupBy { runIds[it] }.mapValues { (_, members) ->
+            val head = raws[members.first()]
+            val tail = raws[members.last()]
+            when (head.kind) {
+                // Life blocks are already clipped to the observed window.
+                SliceKind.LIFE -> Interval(head.block!!.interval.start, tail.block!!.interval.end)
+                SliceKind.PENDING -> head.gap!!.interval
+                SliceKind.UNKNOWN -> Interval(head.interval.start, tail.interval.end)
+            }
+        }
+
+        return raws.mapIndexed { i, raw ->
+            val run = runExtent.getValue(runIds[i])
+            Slice(
+                index = first + i,
+                interval = raw.interval,
+                kind = raw.kind,
+                category = raw.block?.category,
+                block = raw.block,
+                gap = raw.gap,
+                phoneMs = raw.phoneMs,
+                runId = runIds[i],
+                runStart = i == 0 || runIds[i - 1] != runIds[i],
+                runEnd = i == raws.lastIndex || runIds[i + 1] != runIds[i],
+                run = run,
+                ongoing = day.isToday && run.end >= day.observedUntil,
+            )
+        }
+    }
+}

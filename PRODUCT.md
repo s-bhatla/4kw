@@ -1,0 +1,49 @@
+# Product
+
+<!-- impeccable:product-schema 1 -->
+
+## Platform
+
+android
+
+## Users
+One person, the owner: the app is personal and sideloaded onto his vivo phone (Android 16), not distributed. He meets it in three situations:
+- when a "What were you doing?" notification interrupts him after he unlocks the phone: answer quickly, then get on with his day;
+- in the evening or at night, looking back over the day;
+- now and then, scanning weeks and months in the calendar.
+
+## Product Purpose
+4kw passively reconstructs how a day was actually spent. It observes phone use, sleep and places, and asks about time only when nothing explains it. Success means a truthful picture of days and weeks for very little effort: few prompts, quick answers, and an honest "unknown" where nothing is known.
+
+## Positioning
+Named after Oliver Burkeman's *Four Thousand Weeks*. It is not a screen-time or productivity tracker. It shows how a finite life is being spent, across every kind of time (sleep, going out, the gym, travel, chores, rest), not just how much time went to apps.
+
+## Operating Context
+- The prompt fires on unlock after an idle gap of 30+ minutes that nothing explains. The reply is a category chip plus an optional note.
+- Sleep is assumed from overnight idle time. Time at saved places, out of home, or far from home (vacation) becomes its own slot and never prompts.
+- Reporting days run 04:00 to 04:00.
+
+## Capabilities and Constraints
+- Kotlin, Jetpack Compose, Material 3, Room; Android Gradle plugin 8.13, compileSdk 36.
+- Everything is local: no server, no network API.
+- Phone usage has its own lane alongside "life". Primary accounting never double counts time.
+- "Unknown" (observed but unexplained) and "not collected" (before tracking began, or the future) are different states, and the UI keeps them visibly apart.
+- Category set: Work/Study, Exercise, Going out/Friends, Vacation/Travel, Chores, Meals, Relaxing, Hobby, Commute, Sleep, On phone, Other.
+
+## Brand Commitments
+- Visual direction, chosen deliberately: the Material 3 category standard, executed at the craft level of Google Digital Wellbeing and Google Calendar.
+- Its identity should be distinct, in the spirit of Nothing's design: low-key, technical and clean, never visually dull.
+- Black-grey ground; no purple. Colour is reserved for categories, which carry the visual grouping of days and time.
+- No scores, streaks or goals.
+- Wanted: a day-at-a-glance and a week-at-a-glance, showing the share of the *waking* day per category as a pie chart with percentages.
+- Beyond that, the book's philosophy places no further binding constraints.
+
+## Evidence on Hand
+- Real tracked data only, starting 20 Dec 2026.
+- No synthetic data in the shipped app.
+
+## Product Principles
+1. Observe first, ask rarely. An ignored question stays unknown and is never asked again.
+2. Unknown is a valid answer. Never invent an activity to fill a gap.
+3. It should feel like a personal app about a life, not a spreadsheet or a chart dashboard.
+4. Describe, don't judge: proportions and patterns, never ratings.

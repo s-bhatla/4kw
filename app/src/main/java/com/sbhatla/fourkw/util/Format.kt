@@ -6,10 +6,17 @@ import com.sbhatla.fourkw.domain.MINUTE
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 object Format {
-    private val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+    /** Mirrors the system 12/24-hour setting; refreshed whenever the app comes to the foreground. */
+    @Volatile
+    var hour24: Boolean = true
+        set(value) {
+            field = value
+            time = clock(value)
+        }
+
+    private var time = clock(hour24)
     private val weekday = DateTimeFormatter.ofPattern("EEE")
     private val longDate = DateTimeFormatter.ofPattern("EEE, d MMM yyyy")
 
@@ -28,6 +35,8 @@ object Format {
 
     fun date(interval: Interval, zone: ZoneId = ZoneId.systemDefault()): String =
         longDate.format(Instant.ofEpochMilli(interval.start).atZone(zone))
+
+    private fun clock(hour24: Boolean) = DateTimeFormatter.ofPattern(if (hour24) "HH:mm" else "h:mm a")
 
     fun duration(ms: Long): String {
         val h = ms / HOUR

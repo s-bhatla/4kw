@@ -1,0 +1,225 @@
+---
+name: 4kw
+description: A month of colour that folds into the day.
+colors:
+  ground: "#0E0E0F"
+  surface-1: "#151517"
+  surface-2: "#1C1D20"
+  surface-3: "#24252A"
+  surface-container-highest: "#2C2D33"
+  outline: "#33353B"
+  hairline: "#2A2C31"
+  text: "#E9E9EC"
+  text-2: "#9C9EA6"
+  text-3: "#7E818A"
+  red: "#E5483D"
+  unknown: "#4A4C53"
+  category-work: "#4C8DF6"
+  category-exercise: "#3DD68C"
+  category-social: "#FF8A3D"
+  category-travel: "#2EC4C9"
+  category-chores: "#C9A227"
+  category-meals: "#F2C94C"
+  category-relax: "#A3E048"
+  category-hobby: "#FF6FA8"
+  category-commute: "#8C9BAB"
+  category-sleep: "#34405A"
+  category-phone: "#5E6672"
+  category-other: "#A08C80"
+typography:
+  body:
+    fontFamily: "Roboto Flex"
+  mono-tiny:
+    fontFamily: "Martian Mono"
+    fontSize: "9sp"
+    fontWeight: 500
+    lineHeight: "11sp"
+    letterSpacing: "0.06em"
+    fontVariation: "'wdth' 87.5"
+  mono-small:
+    fontFamily: "Martian Mono"
+    fontSize: "10sp"
+    fontWeight: 400
+    lineHeight: "13sp"
+    letterSpacing: "0.06em"
+    fontVariation: "'wdth' 87.5"
+  mono-label:
+    fontFamily: "Martian Mono"
+    fontSize: "14sp"
+    fontWeight: 500
+    lineHeight: "18sp"
+    letterSpacing: "0.06em"
+    fontVariation: "'wdth' 112.5"
+  mono-figure:
+    fontFamily: "Martian Mono"
+    fontSize: "11sp"
+    fontWeight: 500
+    lineHeight: "13sp"
+    fontVariation: "'wdth' 112.5"
+  mono-display:
+    fontFamily: "Martian Mono"
+    fontSize: "44sp"
+    fontWeight: 300
+    lineHeight: "44sp"
+    letterSpacing: "-0.02em"
+    fontVariation: "'wdth' 112.5"
+rounded:
+  mark: "2dp"
+spacing:
+  cell-gap: "2dp"
+  column-gap: "8dp"
+  gutter: "16dp"
+  row: "14dp"
+components:
+  month-cell:
+    height: "38dp"
+    rounded: "{rounded.mark}"
+  month-cell-not-collected:
+    backgroundColor: "{colors.surface-1}"
+    height: "38dp"
+    rounded: "{rounded.mark}"
+  run-detail:
+    backgroundColor: "{colors.surface-1}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.mark}"
+    padding: "8dp 4dp 2dp 10dp"
+  day-code-tag:
+    textColor: "{colors.text-2}"
+    typography: "{typography.mono-small}"
+    rounded: "{rounded.mark}"
+    padding: "3dp 5dp"
+  share-ring:
+    size: "72dp"
+  bottom-sheet:
+    backgroundColor: "{colors.surface-2}"
+    padding: "0 20dp 24dp"
+---
+
+# Design System: 4kw
+
+## Overview
+
+**Creative North Star: "A month of colour that folds into the day"**
+
+4kw is a dark, quiet instrument for looking back at where waking time went. A black-grey ground carries a month grid of solid colour cells; scrolling into the day folds the month down to the current week, and the day reads as ruled lines, one per 15 minutes, against a ruler axis. Colour is information, never decoration: it belongs to the twelve categories, plus a single red for questions the owner still has to answer.
+
+The system is measured rather than charted. Numbers, times, dates and codes speak in Martian Mono; every word speaks in Roboto Flex. Selection is a precise set of corner brackets, not a fill or a glow. Structure comes from rules, hairlines and spacing, not from cards. Standard Material 3 navigation and controls sit around this custom core, themed into the same ink.
+
+**Key Characteristics:**
+- Black-grey tonal ground, four steps, 1dp hairlines.
+- Category colour as the only chroma; red reserved for pending questions.
+- Two voices: Roboto Flex for words, Martian Mono for measurements.
+- Corner brackets as the one selection mark.
+- Flat; depth by tone only.
+- The month folds into the week as the day scrolls.
+
+## Colors
+
+Neutral ink with a fixed categorical palette; nothing else carries hue.
+
+### Primary
+- **Bright Ink** (text): primary text, the selection brackets, the now line, and M3 `primary`. In this system "primary" is ink, not an accent.
+
+### Secondary
+- **Pending Red** (red): only for pending questions — the dashed pending line and its label and time range — and M3 `error`. Never for unknown time.
+
+### Tertiary: the category palette
+Each category has one colour, identical in the month cells, the ruled lines, the ring, the legend and the chips: Work (category-work), Exercise (category-exercise), Going out (category-social), Travel (category-travel), Chores (category-chores), Meals (category-meals), Relaxing (category-relax), Hobby (category-hobby), Commute (category-commute), Sleep (category-sleep), On phone (category-phone, observed only, never assignable), Other (category-other).
+
+### Neutral
+- **Ground** (ground): screen background, M3 `background`/`surface`; also the 62%-alpha plate behind dates on filled cells.
+- **Surface 1** (surface-1): not-collected days in the month grid, the run detail panel.
+- **Surface 2** (surface-2): bottom sheets, M3 `surfaceContainer`.
+- **Surface 3** (surface-3): M3 primary/secondary containers (selected chips, nav indicator).
+- **Outline** (outline): the day-code tag border, hour ticks, M3 `outline`.
+- **Hairline** (hairline): 1dp dividers, future-day outlines, the ring track, the ruler edge and quarter ticks, out-of-month dates.
+- **Text 2** (text-2): secondary labels, run labels, legend names.
+- **Text 3** (text-3): the quietest text that still clears 4.5:1 on ground and Surface 1; weekday letters, captions, major ruler ticks.
+- **Unknown Grey** (unknown): observed but unexplained time, always drawn dashed or as an outline swatch, never as a solid fill in the timeline.
+
+### Named Rules
+**The Colour Is Data Rule.** Hue appears only as a category colour or as pending red. Chrome, controls and emphasis stay in the neutral ink.
+
+**The Unknown Is Never Red Rule.** Unknown time is dashed grey; red means only "a question is waiting for you."
+
+**The No Purple Rule.** No purple anywhere, including M3 defaults; the colour scheme maps every M3 role to the ink above.
+
+## Typography
+
+**Body Font:** Roboto Flex (variable weight 300–700), for every word: titles, labels, body.
+**Label/Mono Font:** Martian Mono, at width 87.5 (MonoFamily) for times, codes and small measurements, and at width 112.5 (MonoWideFamily) for the large date and leading figures.
+
+**Character:** A humanist sans for language beside a slightly technical mono for measurement; the split tells the reader which marks are counted.
+
+### Hierarchy
+- **Mono Display** (mono-display): the day's date, or the week code in week mode.
+- **Mono Label** (mono-label): leading numbers in headers.
+- **Mono Figure** (mono-figure): ring total and legend percentages.
+- **Mono Small** (mono-small): time ranges beside run labels, sheet ranges, the day-code tag.
+- **Mono Tiny** (mono-tiny): month-cell dates, weekday letters, ruler hours, the NOW stamp.
+- **Words**: the Material 3 type scale unchanged in size, set in Roboto Flex (titleMedium for sheet titles, labelSmall for captions, bodySmall for run detail source).
+
+### Named Rules
+**The Measurement Voice Rule.** Monospace only for numbers, times and codes, never for prose or labels.
+
+## Layout
+
+A single scrolling column. The month header (56dp app bar row) and a Sunday-first 7-column grid of 38dp cells with 2dp gaps lead; a 16dp gutter holds both edges. Below the day header (date, 72dp ring, two-column legend) the ruled day runs: a 28dp ruler, an 8dp column gap, a 136dp label column, the line field, and a 4dp Phone column at the right edge. Each line occupies a 14dp row. Density is high and even; spacing steps are small (2, 3, 4, 6, 8, 10, 12, 14, 16, 20, 24dp). Touch targets keep a 48dp minimum height even when the visible mark is smaller.
+
+**Motion: the fold.** Scrolling the day collapses the month grid toward one 38dp row (the selected week), driven by the scroll itself; the fold toggle animates the same height. Nothing else animates beyond M3 defaults and pager scrolling.
+
+## Elevation & Depth
+
+Flat. No shadows are authored; depth is the tonal step from ground to Surface 1/2/3 and 1dp hairline rules (`surfaceTint` is the ground, so M3 tonal elevation adds no tint). Bottom sheets are lifted only by their Surface 2 fill and the scrim.
+
+## Shapes
+
+Marks are near-square: 2dp corners on month cells, the run detail panel and the day-code tag. Ruled lines are 3dp strokes with round caps; unknown and pending lines are 2dp dashed. Selection brackets are square-capped 1.5dp L-ticks, 7dp long (5dp on the ring/list toggle), outset 3–5dp from the element. The ring is a 9dp stroke with small gaps between segments. M3 components (nav bar, chips, sheets, switches) keep their standard shapes. Colour dots are circles.
+
+## Components
+
+### Month cell (signature)
+- **Filled:** waking time as horizontal category bands in chronological order, top to bottom; unknown bands in Unknown Grey. Date in mono-tiny at top-left on a 62% ground plate.
+- **Not collected:** Surface 1 fill, date in Text 3.
+- **Future:** 1dp hairline outline, no fill.
+- **Selected:** corner brackets for the day, or across the week row in week mode.
+
+### Ruled day (signature)
+- One line per 15 minutes on a 14dp pitch; category lines 3dp solid; unknown 2dp dashed grey; pending 2dp dashed red.
+- Ruler axis ticks: 9dp major (Text 3), 6dp hour (Outline), 3dp quarter (Hairline), hour numbers in mono-tiny.
+- Run labels appear at changes in Text 2 (red when pending), followed by a mono-small range.
+- Phone edge marks in category-phone, proportional height, minimum 3dp.
+- Now line: 1dp Bright Ink rule with a "NOW" mono-tiny stamp.
+- Selecting a run brackets only its outer corners and opens the run detail panel (Surface 1, hairline border, 2dp corners) inline.
+
+### Ring and legend
+- 72dp ring, 9dp stroke on a hairline track, segments per category, total in mono-figure at centre. Two-column legend: swatch, Text 2 name, mono-figure percent. Unknown's swatch is an 8dp dashed outline in Text 3.
+
+### Chips
+- M3 FilterChip with a circular category dot as leading icon; selected uses Surface 3 container.
+
+### Navigation
+- M3 NavigationBar with standard items; indicator in Surface 3, ink icons and Roboto Flex labels.
+
+### Bottom sheets
+- M3 ModalBottomSheet on Surface 2 with 20dp sides and 24dp bottom padding; title in titleMedium, range in mono-small.
+
+### Permission rows
+- Plain rows in a Material card shown only while tracking is off or permissions are incomplete; icon in Text when action is needed, Text 3 once granted.
+
+## Do's and Don'ts
+
+### Do:
+- **Do** use each category colour exactly as defined, everywhere that category appears.
+- **Do** draw unknown time dashed in Unknown Grey and not-collected days as a Surface 1 fill, so they stay visibly distinct.
+- **Do** mark selection with corner brackets in Bright Ink.
+- **Do** keep 2dp corners on custom marks and standard M3 shapes on M3 components.
+- **Do** set numbers, times, dates and codes in Martian Mono; words in Roboto Flex.
+
+### Don't:
+- **Don't** use purple, or any hue that is not a category colour or pending red.
+- **Don't** use colour for emphasis, chrome or decoration.
+- **Don't** draw unknown time in red; red is only for pending questions.
+- **Don't** set prose or labels in monospace, and don't use dot-matrix or pixel faces.
+- **Don't** structure content with cards; use rules, hairlines and spacing.
+- **Don't** add shadows; depth is tonal.

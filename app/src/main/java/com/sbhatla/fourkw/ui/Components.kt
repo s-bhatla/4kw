@@ -17,7 +17,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -31,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import com.sbhatla.fourkw.domain.Category
 
 val Category.color: Color get() = Color(argb)
-val UnknownColor = Color(Category.UNKNOWN_ARGB)
 
 @Composable
 fun ColorDot(color: Color, size: Int = 10) {
@@ -96,8 +99,14 @@ fun PermissionsPanel(permissions: PermissionState, onChanged: () -> Unit) {
 @Composable
 private fun PermissionRow(label: String, granted: Boolean, enabled: Boolean = true, onGrant: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            if (granted) Icons.Filled.Check else Icons.Filled.Info,
+            contentDescription = if (granted) "Allowed" else "Needed",
+            modifier = Modifier.padding(end = 10.dp).size(18.dp),
+            tint = if (granted) Ink.Text3 else Ink.Text,
+        )
         Text(
-            (if (granted) "✓  " else "•  ") + label,
+            label,
             Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium,
             color = if (granted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,

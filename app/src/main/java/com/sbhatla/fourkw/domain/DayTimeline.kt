@@ -68,6 +68,9 @@ class Layers private constructor(val phone: PhoneActivity, private val ordered: 
     }
 }
 
+/** A stretch of waking time in chronological order; [category] null means observed but unknown. */
+data class Band(val category: Category?, val ms: Long)
+
 data class DayView(
     val date: LocalDate,
     val window: Interval,
@@ -84,7 +87,35 @@ data class DayView(
     val unknownMs: Long,
 ) {
     val isToday: Boolean get() = observedUntil in window.start until window.end
+
+    /** Waking time (everything observed except sleep) in time order, adjacent stretches merged. */
+    val wakingBands: List<Band>
+        get() {
+            val bands = ArrayList<Band>()
+            fun add(category: Category?, ms: Long) {
+                if (ms <= 0) return
+                val last = bands.lastOrNull()
+                if (last != null && last.category == category) bands[bands.lastIndex] = Band(category, last.ms + ms) else bands += Band(category, ms)
+            }
+            var cursor = observedFrom
+            for (block in life) {
+                add(null, block.interval.start - cursor)
+                if (block.category != Category.SLEEP) add(block.category, block.interval.durationMs)
+                cursor = block.interval.end
+            }
+            add(null, observedUntil - cursor)
+            return bands
+        }
+
+    /** Share of waking time per category, unknown as null, largest first. */
+    val wakingShares: List<Pair<Category?, Long>>
+        get() = wakingShares(totals, unknownMs)
 }
+
+fun wakingShares(totals: List<Pair<Category, Long>>, unknownMs: Long): List<Pair<Category?, Long>> =
+    (totals.filter { it.first != Category.SLEEP } + listOf<Pair<Category?, Long>>(null to unknownMs))
+        .filter { it.second > 0 }
+        .sortedByDescending { it.second }
 
 object DayTimeline {
     /**
@@ -131,6 +162,8 @@ data class DaySummary(
     /** Stable category order so strips line up across days. */
     val segments: List<Pair<Category, Long>>,
     val unknownMs: Long,
+    /** Waking time in chronological order, for drawing the day as bands. */
+    val bands: List<Band>,
 ) {
     /** Future time and time before tracking began. */
     val notCollectedMs: Long get() = dayMs - unknownMs - segments.sumOf { it.second }
@@ -167,6 +200,7 @@ object Calendar {
                 dayMs = view.window.durationMs,
                 segments = view.totals.sortedBy { it.first.ordinal },
                 unknownMs = view.unknownMs,
+                bands = view.wakingBands,
             )
             date = date.plusDays(1)
         }

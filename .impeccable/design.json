@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-20T00:00:00Z",
+  "title": "Design System: 4kw",
+  "extensions": {
+    "colorMeta": {
+      "text": { "role": "primary", "displayName": "Bright Ink", "canonical": "#E9E9EC", "tonalRamp": ["#0E0E0F", "#151517", "#1C1D20", "#24252A", "#2C2D33", "#7E818A", "#9C9EA6", "#E9E9EC"] },
+      "red": { "role": "secondary", "displayName": "Pending Red", "canonical": "#E5483D" },
+      "unknown": { "role": "neutral", "displayName": "Unknown Grey", "canonical": "#4A4C53" },
+      "ground": { "role": "neutral", "displayName": "Ground", "canonical": "#0E0E0F" }
+    },
+    "typographyMeta": {
+      "body": { "displayName": "Words", "purpose": "Every word: titles, labels, body (M3 scale in Roboto Flex)." },
+      "mono-display": { "displayName": "Mono Display", "purpose": "The day's date or week code." },
+      "mono-tiny": { "displayName": "Mono Tiny", "purpose": "Cell dates, weekday letters, ruler hours, NOW stamp." }
+    },
+    "shadows": [],
+    "motion": [
+      { "name": "fold", "value": "scroll-driven height lerp from full month to one 38dp row; toggle uses Compose animate()", "purpose": "Month folds into the selected week as the day scrolls." }
+    ],
+    "breakpoints": []
+  },
+  "components": [
+    {
+      "name": "Month Cell",
+      "kind": "custom",
+      "refersTo": "month-cell",
+      "description": "38dp colour cell with chronological waking bands and a tiny mono date; brackets when selected.",
+      "html": "<div class=\"ds-cell ds-sel\"><span class=\"ds-band\" style=\"background:#34405A;flex:2\"></span><span class=\"ds-band\" style=\"background:#4C8DF6;flex:5\"></span><span class=\"ds-band\" style=\"background:#3DD68C;flex:1\"></span><span class=\"ds-date\">14</span></div>",
+      "css": ".ds-cell{position:relative;width:44px;height:38px;border-radius:2px;display:flex;flex-direction:column;overflow:visible}.ds-band{display:block}.ds-date{position:absolute;top:0;left:0;padding:3px 4px 3px 3px;background:rgba(14,14,15,.62);border-bottom-right-radius:2px;font:500 9px/11px 'Martian Mono',monospace;letter-spacing:.06em;color:#E9E9EC}.ds-sel{outline:none}.ds-sel::before{content:'';position:absolute;inset:-3px;background:linear-gradient(#E9E9EC,#E9E9EC) 0 0/7px 1.5px no-repeat,linear-gradient(#E9E9EC,#E9E9EC) 0 0/1.5px 7px no-repeat,linear-gradient(#E9E9EC,#E9E9EC) 100% 100%/7px 1.5px no-repeat,linear-gradient(#E9E9EC,#E9E9EC) 100% 100%/1.5px 7px no-repeat}"
+    },
+    {
+      "name": "Ruled Line States",
+      "kind": "custom",
+      "refersTo": "row",
+      "description": "Category 3dp solid, unknown 2dp dashed grey, pending 2dp dashed red, on a 14dp pitch.",
+      "html": "<div class=\"ds-rule\" style=\"border-top:3px solid #4C8DF6;border-radius:2px\"></div><div class=\"ds-rule\" style=\"border-top:2px dashed #4A4C53\"></div><div class=\"ds-rule\" style=\"border-top:2px dashed #E5483D\"></div>",
+      "css": ".ds-rule{width:200px;margin:6px 0}"
+    },
+    {
+      "name": "Category Chip",
+      "kind": "chip",
+      "description": "M3 FilterChip with circular category dot.",
+      "html": "<button class=\"ds-chip\"><i style=\"background:#3DD68C\"></i>Exercise</button>",
+      "css": ".ds-chip{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 16px 0 8px;border:1px solid #33353B;border-radius:8px;background:transparent;color:#E9E9EC;font:500 14px 'Roboto Flex',sans-serif}.ds-chip i{width:10px;height:10px;border-radius:50%}.ds-chip:hover{background:#1C1D20}.ds-chip:focus-visible{outline:2px solid #E9E9EC}"
+    },
+    {
+      "name": "Bottom Sheet",
+      "kind": "card",
+      "refersTo": "bottom-sheet",
+      "description": "M3 modal sheet on Surface 2.",
+      "html": "<div class=\"ds-sheet\"><div class=\"ds-t\">What were you doing?</div><div class=\"ds-r\">14:00–14:45 · 45M</div></div>",
+      "css": ".ds-sheet{background:#1C1D20;border-radius:28px 28px 0 0;padding:16px 20px 24px}.ds-t{font:500 16px 'Roboto Flex',sans-serif;color:#E9E9EC}.ds-r{font:400 10px/13px 'Martian Mono',monospace;letter-spacing:.06em;color:#9C9EA6;margin-top:12px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "A month of colour that folds into the day",
+    "overview": "4kw is a dark, quiet instrument for looking back at where waking time went. A black-grey ground carries a month grid of solid colour cells; scrolling into the day folds the month down to the current week, and the day reads as ruled lines, one per 15 minutes, against a ruler axis. Colour is information, never decoration: it belongs to the twelve categories, plus a single red for questions the owner still has to answer.\n\nThe system is measured rather than charted. Numbers, times, dates and codes speak in Martian Mono; every word speaks in Roboto Flex. Selection is a precise set of corner brackets, not a fill or a glow. Structure comes from rules, hairlines and spacing, not from cards. Standard Material 3 navigation and controls sit around this custom core, themed into the same ink.",
+    "keyCharacteristics": [
+      "Black-grey tonal ground, four steps, 1dp hairlines.",
+      "Category colour as the only chroma; red reserved for pending questions.",
+      "Two voices: Roboto Flex for words, Martian Mono for measurements.",
+      "Corner brackets as the one selection mark.",
+      "Flat; depth by tone only.",
+      "The month folds into the week as the day scrolls."
+    ],
+    "rules": [
+      { "name": "The Colour Is Data Rule", "body": "Hue appears only as a category colour or as pending red. Chrome, controls and emphasis stay in the neutral ink.", "section": "colors" },
+      { "name": "The Unknown Is Never Red Rule", "body": "Unknown time is dashed grey; red means only \"a question is waiting for you.\"", "section": "colors" },
+      { "name": "The No Purple Rule", "body": "No purple anywhere, including M3 defaults; the colour scheme maps every M3 role to the ink above.", "section": "colors" },
+      { "name": "The Measurement Voice Rule", "body": "Monospace only for numbers, times and codes, never for prose or labels.", "section": "typography" }
+    ],
+    "dos": [
+      "Do use each category colour exactly as defined, everywhere that category appears.",
+      "Do draw unknown time dashed in Unknown Grey and not-collected days as a Surface 1 fill, so they stay visibly distinct.",
+      "Do mark selection with corner brackets in Bright Ink.",
+      "Do keep 2dp corners on custom marks and standard M3 shapes on M3 components.",
+      "Do set numbers, times, dates and codes in Martian Mono; words in Roboto Flex."
+    ],
+    "donts": [
+      "Don't use purple, or any hue that is not a category colour or pending red.",
+      "Don't use colour for emphasis, chrome or decoration.",
+      "Don't draw unknown time in red; red is only for pending questions.",
+      "Don't set prose or labels in monospace, and don't use dot-matrix or pixel faces.",
+      "Don't structure content with cards; use rules, hairlines and spacing.",
+      "Don't add shadows; depth is tonal."
+    ]
+  }
+}

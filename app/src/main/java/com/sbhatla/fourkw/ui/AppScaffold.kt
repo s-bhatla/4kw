@@ -1,7 +1,5 @@
 package com.sbhatla.fourkw.ui
 
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
@@ -11,34 +9,17 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sbhatla.fourkw.MainActivity
-
-@Composable
-fun FourKwTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    val colors = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
-    }
-    MaterialTheme(colorScheme = colors, content = content)
-}
 
 private data class TabSpec(val id: String, val label: String, val icon: ImageVector)
 
@@ -59,7 +40,7 @@ fun AppScaffold(viewModel: MainViewModel, tab: String, onTabSelected: (String) -
                     NavigationBarItem(
                         selected = tab == spec.id,
                         onClick = { onTabSelected(spec.id) },
-                        label = { Text(spec.label) },
+                        label = { Text(spec.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                         icon = {
                             if (spec.id == MainActivity.TAB_GAPS && pending.isNotEmpty()) {
                                 BadgedBox(badge = { Badge { Text("${pending.size}") } }) { Icon(spec.icon, null) }
