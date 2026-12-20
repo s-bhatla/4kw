@@ -70,8 +70,11 @@ private val PhoneWidth = 4.dp
 private val ColumnGap = 8.dp
 private val KeyHeight = 26.dp
 
-/** Minutes per line: unknown and pending lines are drawn as exactly this many dots, one per minute. */
-private const val DOTS_PER_LINE = 15
+/** Minutes per line: unknown and pending lines are drawn as exactly this many short dashes, one per minute. */
+private const val MINUTES_PER_LINE = 15
+
+/** Share of a minute's width its dash covers; the rest is the gap that makes minutes countable. */
+private const val DASH_FILL = 0.6f
 
 /** Quarter hours of open ruler drawn after now. */
 private const val AHEAD_ROWS = 6
@@ -213,10 +216,12 @@ private fun DrawScope.drawDay(
     }
 
     // Lines: each slice draws only its own share of its quarter hour (late start, or now).
-    // Unknown and pending time is one dot per minute; a minute is drawn when its centre is covered.
-    val unknownDots = ArrayList<Offset>()
-    val pendingDots = ArrayList<Offset>()
-    val dotPitch = lineSpan / DOTS_PER_LINE
+    // Unknown and pending time is one short dash per minute; a minute is drawn when its centre is covered.
+    // Dashes are collected as start/end pairs and drawn in one call per colour.
+    val unknownDashes = ArrayList<Offset>()
+    val pendingDashes = ArrayList<Offset>()
+    val pitch = lineSpan / MINUTES_PER_LINE
+    val halfDash = pitch * DASH_FILL / 2
     slices.forEachIndexed { i, slice ->
         val boundary = day.window.start + slice.index * RuledDay.SLICE_MS
         val from = ((slice.interval.start - boundary).toFloat() / RuledDay.SLICE_MS).coerceIn(0f, 1f)
@@ -230,10 +235,13 @@ private fun DrawScope.drawDay(
                 drawLine(slice.category!!.color, Offset(x0 + cap, cy), Offset(x1 - cap, cy), 3.dp.toPx(), StrokeCap.Round)
             }
             SliceKind.UNKNOWN, SliceKind.PENDING -> {
-                val dots = if (slice.kind == SliceKind.PENDING) pendingDots else unknownDots
-                for (m in 0 until DOTS_PER_LINE) {
-                    val centre = (m + 0.5f) / DOTS_PER_LINE
-                    if (centre >= from && centre <= to) dots += Offset(lineLeft + dotPitch * (m + 0.5f), cy)
+                val dashes = if (slice.kind == SliceKind.PENDING) pendingDashes else unknownDashes
+                for (m in 0 until MINUTES_PER_LINE) {
+                    val centre = (m + 0.5f) / MINUTES_PER_LINE
+                    if (centre < from || centre > to) continue
+                    val cx = lineLeft + pitch * (m + 0.5f)
+                    dashes += Offset(cx - halfDash, cy)
+                    dashes += Offset(cx + halfDash, cy)
                 }
             }
         }
@@ -243,9 +251,9 @@ private fun DrawScope.drawDay(
         }
     }
 
-    val dotSize = 2.5.dp.toPx()
-    drawPoints(unknownDots, PointMode.Points, Ink.Unknown, dotSize, StrokeCap.Round)
-    drawPoints(pendingDots, PointMode.Points, Ink.Red, dotSize, StrokeCap.Round)
+    val dashWidth = 2.dp.toPx()
+    drawPoints(unknownDashes, PointMode.Lines, Ink.Unknown, dashWidth, StrokeCap.Butt)
+    drawPoints(pendingDashes, PointMode.Lines, Ink.Red, dashWidth, StrokeCap.Butt)
 
     // Labels at the start of each run.
     runs.forEachIndexed { i, run ->
@@ -315,7 +323,7 @@ private fun LinesKey() {
         Modifier.fillMaxWidth().height(KeyHeight).padding(start = Gutter + RulerWidth + ColumnGap, end = Gutter, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Line = 15 min · dot = 1 min", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = Ink.Text3)
+        Text("Line = 15 min · dash = 1 min", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = Ink.Text3)
         Text("Phone in use", style = MaterialTheme.typography.labelSmall, color = Ink.Text3, modifier = Modifier.padding(end = 6.dp))
         Box(Modifier.width(PhoneWidth).height(10.dp).background(Category.PHONE.color))
     }

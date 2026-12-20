@@ -121,7 +121,7 @@ Neutral ink with a fixed categorical palette; nothing else carries hue.
 - **Bright Ink** (text): primary text, the selection brackets, the now line, and M3 `primary`. In this system "primary" is ink, not an accent.
 
 ### Secondary
-- **Pending Red** (red): only for pending questions — the dotted pending line and its label and time range — and M3 `error`. Never for unknown time.
+- **Pending Red** (red): only for pending questions — the minute-dashed pending line and its label and time range — and M3 `error`. Never for unknown time.
 
 ### Tertiary: the category palette
 Each category has one colour, identical in the month cells, the ruled lines, the ring, the legend and the chips: Work (category-work), Exercise (category-exercise), Going out (category-social), Travel (category-travel), Chores (category-chores), Meals (category-meals), Relaxing (category-relax), Hobby (category-hobby), Commute (category-commute), Sleep (category-sleep), On phone (category-phone, observed only, never assignable), Other (category-other).
@@ -135,12 +135,12 @@ Each category has one colour, identical in the month cells, the ruled lines, the
 - **Hairline** (hairline): 1dp dividers, future-day outlines, the ring track, the ruler edge and quarter ticks, out-of-month dates.
 - **Text 2** (text-2): secondary labels, run labels, legend names.
 - **Text 3** (text-3): the quietest text that still clears 4.5:1 on ground and Surface 1; weekday letters, captions, major ruler ticks.
-- **Unknown Grey** (unknown): observed but unexplained time, always drawn as minute dots or as a dashed outline swatch, never as a solid fill in the timeline.
+- **Unknown Grey** (unknown): observed but unexplained time, always drawn as minute dashes or as a dashed outline swatch, never as a solid fill in the timeline.
 
 ### Named Rules
 **The Colour Is Data Rule.** Hue appears only as a category colour or as pending red. Chrome, controls and emphasis stay in the neutral ink.
 
-**The Unknown Is Never Red Rule.** Unknown time is dotted grey; red means only "a question is waiting for you."
+**The Unknown Is Never Red Rule.** Unknown time is minute-dashed grey; red means only "a question is waiting for you."
 
 **The No Purple Rule.** No purple anywhere, including M3 defaults; the colour scheme maps every M3 role to the ink above.
 
@@ -174,7 +174,7 @@ Flat. No shadows are authored; depth is the tonal step from ground to Surface 1/
 
 ## Shapes
 
-Marks are near-square: 2dp corners on month cells, the run detail panel and the day-code tag. Ruled lines are 3dp strokes with round caps; unknown and pending lines are rows of 15 round 2.5dp dots, one per minute. Selection brackets are square-capped 1.5dp L-ticks, 7dp long (5dp on the ring/list toggle), outset 3–5dp from the element. The ring is a 9dp stroke with small gaps between segments. M3 components (nav bar, chips, sheets, switches) keep their standard shapes. Colour dots are circles.
+Marks are near-square: 2dp corners on month cells, the run detail panel and the day-code tag. Ruled lines are 3dp strokes with round caps; unknown and pending lines are rows of 15 short 2dp dashes, one per minute, each covering 60% of its minute. Selection brackets are square-capped 1.5dp L-ticks, 7dp long (5dp on the ring/list toggle), outset 3–5dp from the element. The ring is a 9dp stroke with small gaps between segments. M3 components (nav bar, chips, sheets, switches) keep their standard shapes. Colour dots are circles.
 
 ## Components
 
@@ -185,7 +185,7 @@ Marks are near-square: 2dp corners on month cells, the run detail panel and the 
 - **Selected:** corner brackets for the day, or across the week row in week mode.
 
 ### Ruled day (signature)
-- One line per 15 minutes on a 14dp pitch; category lines 3dp solid; unknown lines are 15 grey dots (one per minute); pending lines are 15 red dots.
+- One line per 15 minutes on a 14dp pitch; category lines 3dp solid; unknown lines are 15 short grey dashes (one per minute); pending lines are 15 red dashes.
 - Ruler axis ticks: 9dp major (Text 3), 6dp hour (Outline), 3dp quarter (Hairline), hour numbers in mono-tiny.
 - Run labels appear at changes in Text 2 (red when pending), followed by a mono-small range.
 - Phone edge marks in category-phone, proportional height, minimum 3dp.
@@ -211,7 +211,7 @@ Marks are near-square: 2dp corners on month cells, the run detail panel and the 
 
 ### Do:
 - **Do** use each category colour exactly as defined, everywhere that category appears.
-- **Do** draw unknown time dotted in Unknown Grey and not-collected days as a Surface 1 fill, so they stay visibly distinct.
+- **Do** draw unknown time as minute dashes in Unknown Grey and not-collected days as a Surface 1 fill, so they stay visibly distinct.
 - **Do** mark selection with corner brackets in Bright Ink.
 - **Do** keep 2dp corners on custom marks and standard M3 shapes on M3 components.
 - **Do** set numbers, times, dates and codes in Martian Mono; words in Roboto Flex.

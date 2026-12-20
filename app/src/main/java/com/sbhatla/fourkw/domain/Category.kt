@@ -19,7 +19,7 @@ enum class Category(val id: String, val label: String, val shortLabel: String, v
     OTHER("other", "Other", "Other", 0xFFA08C80);
 
     companion object {
-        /** Observed but unexplained time: drawn as minute dots, never filled. */
+        /** Observed but unexplained time: drawn as minute dashes, never filled. */
         const val UNKNOWN_ARGB: Long = 0xFF4A4C53
 
         /** Categories a person can assign by hand; phone time is only ever observed. */
