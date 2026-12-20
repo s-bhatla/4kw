@@ -1,6 +1,8 @@
 package com.sbhatla.fourkw.ui
 
-import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,19 +12,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,21 +37,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -68,7 +61,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sbhatla.fourkw.domain.Block
 import com.sbhatla.fourkw.domain.BlockSource
@@ -79,30 +71,19 @@ import com.sbhatla.fourkw.domain.GapInfo
 import com.sbhatla.fourkw.domain.HOUR
 import com.sbhatla.fourkw.domain.Interval
 import com.sbhatla.fourkw.domain.MINUTE
-import com.sbhatla.fourkw.domain.RuledDay
-import com.sbhatla.fourkw.domain.Slice
-import com.sbhatla.fourkw.domain.SliceKind
 import com.sbhatla.fourkw.domain.wakingShares
 import com.sbhatla.fourkw.util.Format
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
-import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.WeekFields
 import java.util.Locale
+import kotlin.math.roundToInt
 
-private val Gutter: Dp = 16.dp
-private val RowHeight: Dp = 14.dp
-private val RulerWidth: Dp = 28.dp
-private val LabelWidth: Dp = 136.dp
-private val PhoneWidth: Dp = 4.dp
-private val ColumnGap: Dp = 8.dp
+internal val Gutter: Dp = 16.dp
 
 /** What the edit sheet corrects: a run's exact extent, and the entry behind it when there is one. */
-private data class EditTarget(val interval: Interval, val block: Block?)
+internal data class EditTarget(val interval: Interval, val block: Block?)
 
 @Composable
 fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
@@ -115,49 +96,34 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     var answering by remember { mutableStateOf<GapInfo?>(null) }
 
-    // How far the month has folded towards its selected week, in px; driven by the day list's scroll.
-    val density = LocalDensity.current
     val firstDayOfWeek = remember { WeekFields.of(Locale.getDefault()).firstDayOfWeek }
-    val selectedRows = remember(selected) { monthRows(YearMonth.from(selected), firstDayOfWeek) }
-    val maxFoldPx = with(density) { (gridHeight(selectedRows.size) - CellHeight).toPx() }
-    var foldPx by rememberSaveable { mutableFloatStateOf(0f) }
-    val fold = if (maxFoldPx > 0f) (foldPx / maxFoldPx).coerceIn(0f, 1f) else 0f
-    val scope = rememberCoroutineScope()
-    val folding = remember(maxFoldPx) {
-        object : NestedScrollConnection {
-            /** A gesture that started folding stays a fold gesture: its remainder and fling never scroll the day. */
-            var foldingGesture = false
 
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (available.y >= 0f) return Offset.Zero
-                if (foldPx < maxFoldPx) foldingGesture = true
-                if (!foldingGesture) return Offset.Zero
-                foldPx = (foldPx - available.y).coerceAtMost(maxFoldPx)
-                return available
-            }
+    // The month folds to its selected week as one short animation, never tracking the finger:
+    // scrolling the day only flips this flag, so a scroll never re-lays-out the screen.
+    var folded by rememberSaveable { mutableStateOf(false) }
+    val foldProgress = animateFloatAsState(if (folded) 1f else 0f, tween(220, easing = FastOutSlowInEasing), label = "fold")
+    val foldAfterPx = with(LocalDensity.current) { 48.dp.toPx() }
+    val autoFold = remember(foldAfterPx) {
+        object : NestedScrollConnection {
+            var travel = 0f
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (available.y <= 0f) return Offset.Zero
-                val next = (foldPx - available.y).coerceAtLeast(0f)
-                val used = foldPx - next
-                foldPx = next
-                return Offset(0f, used)
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                travel += consumed.y
+                if (!folded && travel < -foldAfterPx) folded = true
+                // Pulling down past the top of the day brings the month back.
+                if (folded && available.y > 0f) folded = false
+                return Offset.Zero
             }
 
-            override suspend fun onPreFling(available: Velocity): Velocity =
-                if (foldingGesture) available.also { foldingGesture = false } else Velocity.Zero
-
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                foldingGesture = false
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                travel = 0f
                 return Velocity.Zero
             }
         }
     }
-    fun toggleFold() {
-        scope.launch { animate(foldPx, if (fold > 0.5f) 0f else maxFoldPx) { value, _ -> foldPx = value } }
-    }
 
-    Column(modifier.fillMaxSize().nestedScroll(folding)) {
+    Column(modifier.fillMaxSize().nestedScroll(autoFold)) {
         if (!config.trackingEnabled || !permissions.complete) {
             Card(Modifier.fillMaxWidth().padding(12.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -175,17 +141,17 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             selected = selected,
             firstDayOfWeek = firstDayOfWeek,
             weekMode = weekMode,
-            fold = fold,
-            onToggleFold = ::toggleFold,
+            folded = folded,
+            fold = { foldProgress.value },
+            onToggleFold = { folded = !folded },
             onSelect = viewModel::selectDate,
             onToday = viewModel::goToToday,
         )
         val current = day ?: return@Column
         ScaleSwitch(weekMode, onChange = { weekMode = it })
         GlanceHeader(current, cal, weekMode, firstDayOfWeek)
-        RuledDayList(
+        RuledDayView(
             day = current,
-            folded = fold >= 1f,
             onAnswer = { answering = it },
             onEdit = { editing = it },
         )
@@ -214,7 +180,9 @@ private fun MonthHeader(
     selected: LocalDate,
     firstDayOfWeek: java.time.DayOfWeek,
     weekMode: Boolean,
-    fold: Float,
+    folded: Boolean,
+    /** Fold progress 0..1; read only in layout and draw so the animation never recomposes the grid. */
+    fold: () -> Float,
     onToggleFold: () -> Unit,
     onSelect: (LocalDate) -> Unit,
     onToday: () -> Unit,
@@ -246,16 +214,28 @@ private fun MonthHeader(
         IconButton(onClick = onToggleFold) {
             Icon(
                 Icons.Filled.KeyboardArrowUp,
-                contentDescription = if (fold > 0.5f) "Show the whole month" else "Fold the month to this week",
-                modifier = Modifier.rotate(180f * fold),
+                contentDescription = if (folded) "Show the whole month" else "Fold the month to this week",
+                modifier = Modifier.graphicsLayer { rotationZ = 180f * fold() },
                 tint = Ink.Text,
             )
         }
     }
     WeekdayHeader(firstDayOfWeek, Modifier.padding(horizontal = Gutter).padding(bottom = 4.dp))
-    val fullHeight = gridHeight(shownRows.size)
-    Box(Modifier.fillMaxWidth().height(lerp(fullHeight, CellHeight, fold) + 6.dp).clipToBounds()) {
-        HorizontalPager(state = pager, userScrollEnabled = fold < 0.05f, modifier = Modifier.fillMaxSize()) { page ->
+    val fullHeight = gridHeight(shownRows.size) + 6.dp
+    val foldedHeight = CellHeight + 6.dp
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clipToBounds()
+            // The pager is always measured at full height; only the reported height animates.
+            .layout { measurable, constraints ->
+                val full = fullHeight.roundToPx()
+                val placeable = measurable.measure(constraints.copy(minHeight = full, maxHeight = full))
+                val height = (full + (foldedHeight.roundToPx() - full) * fold()).roundToInt()
+                layout(placeable.width, height) { placeable.place(0, 0) }
+            },
+    ) {
+        HorizontalPager(state = pager, userScrollEnabled = !folded, modifier = Modifier.fillMaxWidth().height(fullHeight)) { page ->
             val month = cal.months[page]
             val rows = remember(month) { monthRows(month, firstDayOfWeek) }
             val foldRow = rows.indexOfFirst { selected in it }.takeIf { it >= 0 && month == selectedMonth } ?: 0
@@ -267,9 +247,7 @@ private fun MonthHeader(
                     selected = selected,
                     onSelect = onSelect,
                     selectWeek = weekMode,
-                    modifier = Modifier
-                        .wrapContentHeight(Alignment.Top, unbounded = true)
-                        .offset(y = -RowPitch * foldRow * fold),
+                    modifier = Modifier.graphicsLayer { translationY = -RowPitch.toPx() * foldRow * fold() },
                 )
             }
         }
@@ -437,224 +415,6 @@ private fun Swatch(category: Category?) {
     }
 }
 
-@Composable
-private fun RuledDayList(day: DayView, folded: Boolean, onAnswer: (GapInfo) -> Unit, onEdit: (EditTarget) -> Unit) {
-    val slices = remember(day) { RuledDay.slices(day) }
-    var selectedRun by remember(day.date) { mutableStateOf<Int?>(null) }
-    val listState = rememberLazyListState()
-    val zone = remember { ZoneId.systemDefault() }
-
-    // Re-anchored after folding too: the list's viewport changes height with the month.
-    LaunchedEffect(day.date, slices.isNotEmpty(), folded) {
-        if (slices.isEmpty()) return@LaunchedEffect
-        val viewport = snapshotFlow { listState.layoutInfo.viewportSize.height }.first { it > 0 }
-        val rowPx = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.size?.takeIf { it > 0 } ?: 1
-        val target = if (day.isToday) {
-            // Now sits near the bottom: the day so far reads downwards into the present.
-            (slices.size + 2 - viewport / rowPx + 2).coerceAtLeast(0)
-        } else {
-            (slices.indexOfFirst { it.category != Category.SLEEP } - 2).coerceAtLeast(0)
-        }
-        listState.scrollToItem(target)
-    }
-
-    // The header already says nothing was recorded; the empty list stays empty.
-    if (slices.isEmpty()) return
-
-    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 4.dp, bottom = 24.dp)) {
-        item(key = "key") { LinesKey() }
-        items(slices, key = { it.index }) { slice ->
-            RuledLine(
-                slice = slice,
-                day = day,
-                zone = zone,
-                selected = slice.runId == selectedRun,
-                onClick = {
-                    when (slice.kind) {
-                        SliceKind.PENDING -> onAnswer(slice.gap!!)
-                        else -> selectedRun = if (selectedRun == slice.runId) null else slice.runId
-                    }
-                },
-            )
-            if (slice.runEnd && slice.runId == selectedRun) RunDetail(slice, onEdit)
-        }
-        if (day.isToday) {
-            item(key = "now") { NowLine(day.observedUntil, zone) }
-            // The rest of today as bare ruler: open time, not unknown time.
-            val firstAhead = slices.last().index + 1
-            val total = (day.window.durationMs / RuledDay.SLICE_MS).toInt()
-            items((firstAhead until total).toList(), key = { "ahead-$it" }) { index ->
-                val local = Instant.ofEpochMilli(day.window.start + index * RuledDay.SLICE_MS).atZone(zone)
-                Row(Modifier.fillMaxWidth().height(RowHeight).padding(horizontal = Gutter)) {
-                    RulerTick(local.hour * 60 + local.minute, local.hour)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RuledLine(slice: Slice, day: DayView, zone: ZoneId, selected: Boolean, onClick: () -> Unit) {
-    val boundary = day.window.start + slice.index * RuledDay.SLICE_MS
-    val local = remember(boundary) { Instant.ofEpochMilli(boundary).atZone(zone) }
-    val minute = local.hour * 60 + local.minute
-    // A slice can start late (tracking began mid-slice) or end early (now): draw only its own share of the line.
-    val from = ((slice.interval.start - boundary).toFloat() / RuledDay.SLICE_MS).coerceIn(0f, 1f)
-    val to = ((slice.interval.end - boundary).toFloat() / RuledDay.SLICE_MS).coerceIn(0f, 1f)
-    val description = remember(slice) { lineDescription(slice, zone) }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(RowHeight)
-            .clickable(onClick = onClick)
-            .semantics { contentDescription = description }
-            .padding(horizontal = Gutter),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(ColumnGap),
-    ) {
-        RulerTick(minute, local.hour)
-        Canvas(
-            Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .then(if (selected) Modifier.cornerBrackets(outsetX = 5.dp, outsetY = (-2).dp, top = slice.runStart, bottom = slice.runEnd) else Modifier),
-        ) {
-            val y = size.height / 2
-            val start = size.width * from
-            val end = size.width * to
-            val cap = 1.5.dp.toPx()
-            when (slice.kind) {
-                SliceKind.LIFE -> drawLine(slice.category!!.color, Offset(start + cap, y), Offset(end - cap, y), 3.dp.toPx(), StrokeCap.Round)
-                SliceKind.UNKNOWN -> drawLine(Ink.Unknown, Offset(start, y), Offset(end, y), 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
-                SliceKind.PENDING -> drawLine(Ink.Red, Offset(start, y), Offset(end, y), 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
-            }
-        }
-        Box(Modifier.width(LabelWidth)) {
-            if (slice.runStart) RunLabel(slice, zone)
-        }
-        Canvas(Modifier.width(PhoneWidth).fillMaxHeight()) {
-            if (slice.phoneMs > 0) {
-                val h = (size.height * slice.phoneMs / RuledDay.SLICE_MS).coerceIn(3.dp.toPx(), size.height)
-                drawRect(Category.PHONE.color, Offset(0f, (size.height - h) / 2), Size(size.width, h))
-            }
-        }
-    }
-}
-
-/** The hour axis as a ruler: a fine tick per quarter, longer each hour, labelled every two hours. */
-@Composable
-private fun RulerTick(minuteOfDay: Int, hour: Int) {
-    val major = minuteOfDay % 120 == 0
-    val hourMark = minuteOfDay % 60 == 0
-    Box(Modifier.width(RulerWidth).fillMaxHeight()) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawLine(Ink.Hairline, Offset(size.width - 0.5f, 0f), Offset(size.width - 0.5f, size.height), 1f)
-            val length = when {
-                major -> 9.dp
-                hourMark -> 6.dp
-                else -> 3.dp
-            }.toPx()
-            drawLine(if (major) Ink.Text3 else if (hourMark) Ink.Outline else Ink.Hairline, Offset(size.width - length, size.height / 2), Offset(size.width, size.height / 2), 1.dp.toPx())
-        }
-        if (major) {
-            Text(
-                "%02d".format(hour),
-                Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
-                style = Mono.Tiny,
-                color = Ink.Text2,
-            )
-        }
-    }
-}
-
-@Composable
-private fun RunLabel(slice: Slice, zone: ZoneId) {
-    val start = Format.time(slice.run.start, zone)
-    val range = if (slice.ongoing) "$start–" else "$start–${Format.time(slice.run.end, zone)}"
-    val name = when (slice.kind) {
-        SliceKind.LIFE -> slice.block!!.label
-        SliceKind.PENDING -> "Answer"
-        SliceKind.UNKNOWN -> "Unknown"
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            name,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (slice.kind == SliceKind.PENDING) Ink.Red else Ink.Text2,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        Text(" $range", style = Mono.Small, color = if (slice.kind == SliceKind.PENDING) Ink.Red else Ink.Text3, maxLines = 1)
-    }
-}
-
-@Composable
-private fun RunDetail(slice: Slice, onEdit: (EditTarget) -> Unit) {
-    val block = slice.block
-    val source = when (block?.source) {
-        BlockSource.MANUAL -> "Entered by you"
-        BlockSource.SLEEP -> "Assumed from overnight idle time"
-        BlockSource.LOCATION -> "From location"
-        BlockSource.PHONE -> "Phone was unlocked"
-        null -> "Nothing observed explains this time"
-    }
-    Row(Modifier.fillMaxWidth().padding(start = Gutter + RulerWidth + ColumnGap, end = Gutter, top = 2.dp, bottom = 6.dp)) {
-        Column(
-            Modifier
-                .weight(1f)
-                .border(1.dp, Ink.Hairline, RoundedCornerShape(2.dp))
-                .background(Ink.Surface1, RoundedCornerShape(2.dp))
-                .padding(start = 10.dp, top = 8.dp, bottom = 2.dp, end = 4.dp),
-        ) {
-            Text(
-                listOfNotNull(block?.label, block?.category?.label?.takeIf { it != block.label }).joinToString(" · ").ifEmpty { "Unknown" },
-                style = MaterialTheme.typography.bodyMedium,
-                color = Ink.Text,
-            )
-            Text(
-                "${Format.range(slice.run)} · ${Format.duration(slice.run.durationMs)}",
-                style = Mono.Small,
-                color = Ink.Text2,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-            Text(source, style = MaterialTheme.typography.bodySmall, color = Ink.Text2, modifier = Modifier.padding(top = 2.dp))
-            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                val action = when (block?.source) {
-                    null -> "Fill in"
-                    BlockSource.MANUAL -> "Edit"
-                    else -> "Correct"
-                }
-                TextButton(onClick = { onEdit(EditTarget(slice.run, block)) }) { Text(action) }
-            }
-        }
-    }
-}
-
-/** How to read the lines: what one line is, and what the edge mark means. */
-@Composable
-private fun LinesKey() {
-    Row(
-        Modifier.fillMaxWidth().padding(start = Gutter + RulerWidth + ColumnGap, end = Gutter, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("One line per 15 min", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = Ink.Text3)
-        Text("Phone in use", style = MaterialTheme.typography.labelSmall, color = Ink.Text3, modifier = Modifier.padding(end = 6.dp))
-        Box(Modifier.width(PhoneWidth).height(10.dp).background(Category.PHONE.color))
-    }
-}
-
-@Composable
-private fun NowLine(now: Long, zone: ZoneId) {
-    Row(
-        Modifier.fillMaxWidth().height(20.dp).padding(start = Gutter + RulerWidth + ColumnGap, end = Gutter),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.weight(1f).height(1.dp).background(Ink.Text))
-        Text("NOW ${Format.time(now, zone)}", style = Mono.Tiny, color = Ink.Text, modifier = Modifier.padding(start = 6.dp))
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EditSheet(target: EditTarget, onDismiss: () -> Unit, onRelabel: (Category) -> Unit, onDelete: () -> Unit) {
@@ -691,16 +451,6 @@ private fun AnswerSheet(gap: GapInfo, viewModel: MainViewModel, onDone: () -> Un
             )
         }
     }
-}
-
-private fun lineDescription(slice: Slice, zone: ZoneId): String {
-    val what = when (slice.kind) {
-        SliceKind.LIFE -> slice.block!!.label
-        SliceKind.PENDING -> "Unaccounted, tap to answer"
-        SliceKind.UNKNOWN -> "Unknown"
-    }
-    val phone = if (slice.phoneMs > 0) ", phone in use" else ""
-    return "$what, ${Format.range(slice.interval, zone)}$phone"
 }
 
 /** Week number in the same week convention the grid uses (the locale's first day of week). */
