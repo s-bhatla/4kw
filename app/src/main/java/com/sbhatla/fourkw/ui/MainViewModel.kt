@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sbhatla.fourkw.app
+import com.sbhatla.fourkw.domain.CalendarView
 import com.sbhatla.fourkw.domain.Category
 import com.sbhatla.fourkw.domain.Config
 import com.sbhatla.fourkw.domain.DayView
@@ -63,6 +64,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flatMapLatest { repository.observeDay(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    val calendar: StateFlow<CalendarView?> = repository.observeCalendar()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     val pendingGaps: StateFlow<List<GapInfo>> = repository.observePendingGaps()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -97,6 +101,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun goToToday() {
         selectedDate.value = repository.today()
+    }
+
+    fun selectDate(date: LocalDate) {
+        if (!date.isAfter(repository.today())) selectedDate.value = date
     }
 
     fun fillGap(gapId: Long, category: Category, note: String?) = launchThenSyncNotification {

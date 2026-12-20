@@ -3,7 +3,10 @@ package com.sbhatla.fourkw.data
 import androidx.room.withTransaction
 import com.sbhatla.fourkw.domain.Block
 import com.sbhatla.fourkw.domain.BlockSource
+import com.sbhatla.fourkw.domain.Calendar
+import com.sbhatla.fourkw.domain.CalendarView
 import com.sbhatla.fourkw.domain.Category
+import com.sbhatla.fourkw.domain.Config
 import com.sbhatla.fourkw.domain.DAY
 import com.sbhatla.fourkw.domain.DayTimeline
 import com.sbhatla.fourkw.domain.DayView
@@ -12,17 +15,22 @@ import com.sbhatla.fourkw.domain.GapDetector
 import com.sbhatla.fourkw.domain.GapInfo
 import com.sbhatla.fourkw.domain.Interval
 import com.sbhatla.fourkw.domain.KnownPlace
+import com.sbhatla.fourkw.domain.Layers
 import com.sbhatla.fourkw.domain.LocationSlots
+import com.sbhatla.fourkw.domain.MINUTE
 import com.sbhatla.fourkw.domain.PhoneActivity
 import com.sbhatla.fourkw.domain.PhoneEventType
 import com.sbhatla.fourkw.domain.PhoneSignal
 import com.sbhatla.fourkw.domain.ReportingDay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 import java.time.ZoneId
@@ -71,31 +79,66 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
     fun observeDay(date: LocalDate): Flow<DayView> = settings.config.flatMapLatest { config ->
         val zone = ZoneId.systemDefault()
         val window = ReportingDay.bounds(date, zone, config.dayStartHour)
-        val from = window.start - DAY
-        val observations = combine(
-            db.phoneEvents().observeBetween(from, window.end),
-            db.locations().observeBetween(from, window.end),
-            db.places().observeAll(),
-        ) { events, fixes, places -> Triple(events, fixes, places) }
-        val userData = combine(
-            db.activities().observeOverlapping(window.start, window.end),
-            db.gaps().observePendingOverlapping(window.start, window.end),
-            minuteTicker(),
-        ) { activities, gaps, now -> Triple(activities, gaps, now) }
-        combine(observations, userData) { (events, fixes, places), (activities, gaps, now) ->
+        val gaps = db.gaps().observePendingOverlapping(window.start, window.end)
+        combine(observeLayers(config, zone, window.start - DAY, window.end, ticker(MINUTE)), gaps) { (layers, coverage, now), pending ->
             DayTimeline.build(
                 date = date,
                 zone = zone,
                 config = config,
                 now = now,
-                signals = events.map { it.toSignal() },
-                fixes = fixes.map { it.toFix() },
-                places = places.map { it.toKnownPlace() },
-                manual = activities.map { it.toBlock() },
-                pendingGaps = gaps.map { GapInfo(it.id, Interval(it.startAt, it.endAt)) },
+                coverageStart = coverage,
+                layers = layers,
+                pendingGaps = pending.map { GapInfo(it.id, Interval(it.startAt, it.endAt)) },
             )
         }
+    }.flowOn(Dispatchers.Default)
+
+    /** Day composition for every day from the first month shown through today. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeCalendar(): Flow<CalendarView> =
+        combine(settings.config, db.phoneEvents().observeEarliest(), ticker(CALENDAR_REFRESH_MS)) { config, earliest, now ->
+            Triple(config, earliest, now)
+        }.flatMapLatest { (config, earliest, now) ->
+            val zone = ZoneId.systemDefault()
+            val today = ReportingDay.dateOf(now, zone, config.dayStartHour)
+            val firstMonth = Calendar.firstMonth(today, earliest, zone, config.dayStartHour)
+            val from = ReportingDay.bounds(firstMonth.atDay(1), zone, config.dayStartHour).start - DAY
+            val to = ReportingDay.bounds(today, zone, config.dayStartHour).end
+            observeLayers(config, zone, from, to, flowOf(now)).map { (layers, coverage, at) ->
+                Calendar.build(today, firstMonth, zone, config, at, coverage, layers)
+            }
+        }.flowOn(Dispatchers.Default)
+
+    /** Inference over [from, to], recomputed whenever observations, places or manual entries change. */
+    private fun observeLayers(config: Config, zone: ZoneId, from: Long, to: Long, clock: Flow<Long>): Flow<Triple<Layers, Long?, Long>> {
+        val observations = combine(
+            db.phoneEvents().observeBetween(from, to),
+            db.locations().observeBetween(from, to),
+            db.places().observeAll(),
+            db.activities().observeOverlapping(from, to),
+            db.phoneEvents().observeEarliest(),
+        ) { events, fixes, places, activities, earliest -> Observed(events, fixes, places, activities, earliest) }
+        return combine(observations, clock) { o, now ->
+            val layers = Layers.derive(
+                config = config,
+                zone = zone,
+                now = now,
+                signals = o.events.map { it.toSignal() },
+                fixes = o.fixes.map { it.toFix() },
+                places = o.places.map { it.toKnownPlace() },
+                manual = o.activities.map { it.toBlock() },
+            )
+            Triple(layers, o.earliest, now)
+        }
     }
+
+    private class Observed(
+        val events: List<PhoneEventEntity>,
+        val fixes: List<LocationSampleEntity>,
+        val places: List<PlaceEntity>,
+        val activities: List<ActivityEntity>,
+        val earliest: Long?,
+    )
 
     fun observePendingGaps(): Flow<List<GapInfo>> =
         db.gaps().observePending().map { list -> list.map { GapInfo(it.id, Interval(it.startAt, it.endAt)) } }
@@ -155,16 +198,17 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
 
     suspend fun deletePlace(id: Long) = db.places().delete(id)
 
-    private fun minuteTicker(): Flow<Long> = flow {
+    private fun ticker(periodMs: Long): Flow<Long> = flow {
         while (true) {
             emit(System.currentTimeMillis())
-            delay(60_000)
+            delay(periodMs)
         }
     }
 
     private companion object {
         /** An idle period whose start is older than this is not reconstructed. */
         const val IDLE_LOOKBACK_MS = 3 * DAY
+        const val CALENDAR_REFRESH_MS = 5 * MINUTE
     }
 }
 

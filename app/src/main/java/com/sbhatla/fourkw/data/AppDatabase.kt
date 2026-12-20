@@ -20,6 +20,10 @@ interface PhoneEventDao {
 
     @Query("SELECT * FROM phone_events WHERE at BETWEEN :from AND :to ORDER BY at, id")
     fun observeBetween(from: Long, to: Long): Flow<List<PhoneEventEntity>>
+
+    /** When observation began; anything earlier is "not collected", not unknown. */
+    @Query("SELECT MIN(at) FROM phone_events")
+    fun observeEarliest(): Flow<Long?>
 }
 
 @Dao

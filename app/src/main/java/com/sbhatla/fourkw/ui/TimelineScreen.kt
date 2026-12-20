@@ -24,8 +24,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -70,10 +73,16 @@ import java.time.format.DateTimeFormatter
 private val MinuteHeight: Dp = 1.dp
 private val AxisWidth: Dp = 52.dp
 
+/** Fits one full month; earlier months scroll into view. */
+private val CalendarHeight: Dp = 300.dp
+
 @Composable
 fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
     val day by viewModel.day.collectAsStateWithLifecycle()
+    val calendar by viewModel.calendar.collectAsStateWithLifecycle()
+    val selectedDate by viewModel.date.collectAsStateWithLifecycle()
     val config by viewModel.config.collectAsStateWithLifecycle()
+    var showCalendar by rememberSaveable { mutableStateOf(true) }
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
     var selectedBlock by remember { mutableStateOf<Block?>(null) }
     var selectedGap by remember { mutableStateOf<GapInfo?>(null) }
@@ -90,8 +99,19 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                 }
             }
         }
+        calendar?.takeIf { showCalendar }?.let {
+            MonthsCalendar(it, selectedDate, onSelect = viewModel::selectDate, modifier = Modifier.fillMaxWidth().height(CalendarHeight))
+            HorizontalDivider()
+        }
         val current = day ?: return@Column
-        DayHeader(current, onPrevious = { viewModel.shiftDay(-1) }, onNext = { viewModel.shiftDay(1) }, onToday = viewModel::goToToday)
+        DayHeader(
+            current,
+            calendarShown = showCalendar,
+            onToggleCalendar = { showCalendar = !showCalendar },
+            onPrevious = { viewModel.shiftDay(-1) },
+            onNext = { viewModel.shiftDay(1) },
+            onToday = viewModel::goToToday,
+        )
         Totals(current)
         DayLanes(current, onBlock = { selectedBlock = it }, onGap = { selectedGap = it })
     }
@@ -133,11 +153,25 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun DayHeader(day: DayView, onPrevious: () -> Unit, onNext: () -> Unit, onToday: () -> Unit) {
+private fun DayHeader(
+    day: DayView,
+    calendarShown: Boolean,
+    onToggleCalendar: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onToday: () -> Unit,
+) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onToggleCalendar) {
+            Icon(
+                Icons.Filled.DateRange,
+                if (calendarShown) "Hide calendar" else "Show calendar",
+                tint = if (calendarShown) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         IconButton(onClick = onPrevious) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous day") }
         Text(
-            DateTimeFormatter.ofPattern("EEE, d MMM yyyy").format(day.date) + if (day.isToday) "  ·  Today" else "",
+            DateTimeFormatter.ofPattern("EEE, d MMM").format(day.date) + if (day.isToday) " · Today" else "",
             Modifier.weight(1f),
             style = MaterialTheme.typography.titleMedium,
         )
@@ -168,6 +202,7 @@ private fun TotalItem(color: Color, label: String, ms: Long) {
 @Composable
 private fun DayLanes(day: DayView, onBlock: (Block) -> Unit, onGap: (GapInfo) -> Unit) {
     val totalMinutes = (day.window.durationMs / MINUTE).toInt()
+    val observedFromMinutes = ((day.observedFrom - day.window.start) / MINUTE).toInt()
     val observedMinutes = ((day.observedUntil - day.window.start) / MINUTE).toInt()
     val scroll = rememberScrollState()
     val density = LocalDensity.current
@@ -206,7 +241,7 @@ private fun DayLanes(day: DayView, onBlock: (Block) -> Unit, onGap: (GapInfo) ->
                 },
         ) {
             TimeAxis(day.window)
-            Lane(weight = 2f, observedMinutes = observedMinutes, isToday = day.isToday) {
+            Lane(weight = 2f, observedFromMinutes, observedMinutes, isToday = day.isToday) {
                 day.life.forEach { block ->
                     BlockBox(day.window, block.interval, block.category.color, block.label) { onBlock(block) }
                 }
@@ -215,7 +250,7 @@ private fun DayLanes(day: DayView, onBlock: (Block) -> Unit, onGap: (GapInfo) ->
                     GapBox(day.window, clipped) { onGap(gap) }
                 }
             }
-            Lane(weight = 1f, observedMinutes = observedMinutes, isToday = day.isToday) {
+            Lane(weight = 1f, observedFromMinutes, observedMinutes, isToday = day.isToday) {
                 day.phoneSessions.forEach { session ->
                     BlockBox(day.window, session, Category.PHONE.color, "") {
                         onBlock(Block(session, Category.PHONE, BlockSource.PHONE, "Phone"))
@@ -258,14 +293,21 @@ private fun TimeAxis(window: Interval) {
 }
 
 @Composable
-private fun RowScope.Lane(weight: Float, observedMinutes: Int, isToday: Boolean, content: @Composable () -> Unit) {
+private fun RowScope.Lane(
+    weight: Float,
+    observedFromMinutes: Int,
+    observedMinutes: Int,
+    isToday: Boolean,
+    content: @Composable () -> Unit,
+) {
     val nowColor = MaterialTheme.colorScheme.error
     Box(Modifier.weight(weight).fillMaxHeight().padding(horizontal = 3.dp)) {
-        // Observed but unexplained time shows as the grey lane itself; the future stays blank.
+        // Observed but unexplained time shows as the grey lane itself; not-collected and future time stay blank.
         Box(
             Modifier
+                .offset(y = MinuteHeight * observedFromMinutes)
                 .fillMaxWidth()
-                .height(MinuteHeight * observedMinutes)
+                .height(MinuteHeight * (observedMinutes - observedFromMinutes))
                 .background(UnknownColor.copy(alpha = 0.22f), RoundedCornerShape(4.dp)),
         )
         content()
