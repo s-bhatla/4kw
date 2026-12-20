@@ -1,0 +1,131 @@
+package com.sbhatla.fourkw.ui
+
+import android.Manifest
+import android.app.Application
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.PowerManager
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.sbhatla.fourkw.app
+import com.sbhatla.fourkw.domain.Category
+import com.sbhatla.fourkw.domain.Config
+import com.sbhatla.fourkw.domain.DayView
+import com.sbhatla.fourkw.domain.GapInfo
+import com.sbhatla.fourkw.domain.Interval
+import com.sbhatla.fourkw.domain.KnownPlace
+import com.sbhatla.fourkw.domain.PlaceKind
+import com.sbhatla.fourkw.tracking.LocationTracker
+import com.sbhatla.fourkw.tracking.Notifications
+import com.sbhatla.fourkw.tracking.Tracking
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+
+data class PermissionState(
+    val notifications: Boolean,
+    val location: Boolean,
+    val backgroundLocation: Boolean,
+    val batteryUnrestricted: Boolean,
+) {
+    val complete: Boolean get() = notifications && location && backgroundLocation && batteryUnrestricted
+
+    companion object {
+        fun read(context: Context): PermissionState = PermissionState(
+            notifications = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
+            location = LocationTracker.hasForegroundPermission(context),
+            backgroundLocation = LocationTracker.hasBackgroundPermission(context),
+            batteryUnrestricted = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName),
+        )
+    }
+}
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val context: Context get() = getApplication()
+    private val repository = application.app.repository
+
+    val config: StateFlow<Config> = repository.settings.config
+
+    private val selectedDate = MutableStateFlow(repository.today())
+    val date: StateFlow<LocalDate> = selectedDate.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val day: StateFlow<DayView?> = selectedDate
+        .flatMapLatest { repository.observeDay(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val pendingGaps: StateFlow<List<GapInfo>> = repository.observePendingGaps()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val places: StateFlow<List<KnownPlace>> = repository.observePlaces()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val permissionState = MutableStateFlow(PermissionState.read(context))
+    val permissions: StateFlow<PermissionState> = permissionState.asStateFlow()
+
+    fun onResume() {
+        refreshPermissions()
+        if (config.value.trackingEnabled) Tracking.start(context)
+    }
+
+    fun refreshPermissions() {
+        permissionState.value = PermissionState.read(context)
+        // Location updates need background permission; re-request once it is granted.
+        if (config.value.trackingEnabled) LocationTracker.start(context)
+    }
+
+    fun setTracking(enabled: Boolean) {
+        repository.settings.update { it.copy(trackingEnabled = enabled) }
+        if (enabled) Tracking.start(context) else Tracking.stop(context)
+    }
+
+    fun updateConfig(transform: (Config) -> Config) = repository.settings.update(transform)
+
+    fun shiftDay(days: Long) {
+        val next = selectedDate.value.plusDays(days)
+        if (!next.isAfter(repository.today())) selectedDate.value = next
+    }
+
+    fun goToToday() {
+        selectedDate.value = repository.today()
+    }
+
+    fun fillGap(gapId: Long, category: Category, note: String?) = launchThenSyncNotification {
+        repository.fillGap(gapId, category, note)
+    }
+
+    fun dismissGap(gapId: Long) = launchThenSyncNotification { repository.dismissGap(gapId) }
+
+    fun relabel(interval: Interval, category: Category, note: String?) = viewModelScope.launch {
+        repository.addActivity(interval, category, note)
+    }
+
+    fun deleteActivity(id: Long) = viewModelScope.launch { repository.deleteActivity(id) }
+
+    fun addPlaceHere(name: String, kind: PlaceKind, category: Category, radiusM: Int, onDone: (String?) -> Unit) =
+        viewModelScope.launch {
+            val fix = LocationTracker.current(context)
+            if (fix == null) {
+                onDone("Couldn't get your current location. Is location on and permitted?")
+                return@launch
+            }
+            repository.addPlace(KnownPlace(0, name, fix.lat, fix.lon, radiusM, kind, category))
+            onDone(null)
+        }
+
+    fun deletePlace(id: Long) = viewModelScope.launch { repository.deletePlace(id) }
+
+    private fun launchThenSyncNotification(block: suspend () -> Unit) = viewModelScope.launch {
+        block()
+        if (repository.pendingGapCount() == 0) Notifications.cancelGaps(context)
+    }
+}

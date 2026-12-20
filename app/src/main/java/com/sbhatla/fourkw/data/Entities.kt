@@ -1,0 +1,61 @@
+package com.sbhatla.fourkw.data
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import com.sbhatla.fourkw.domain.PhoneEventType
+import com.sbhatla.fourkw.domain.PlaceKind
+
+/** Raw, append-only observation of a screen/lock transition. */
+@Entity(tableName = "phone_events", indices = [Index("at")])
+data class PhoneEventEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val type: PhoneEventType,
+    val at: Long,
+)
+
+/** Raw, append-only location fix. */
+@Entity(tableName = "location_samples", indices = [Index("at")])
+data class LocationSampleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val at: Long,
+    val lat: Double,
+    val lon: Double,
+    val accuracyM: Float,
+)
+
+@Entity(tableName = "places")
+data class PlaceEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    val radiusM: Int,
+    val kind: PlaceKind,
+    val categoryId: String,
+)
+
+/** Something the person said they did. Overrides every inferred source for its time range. */
+@Entity(tableName = "activities", indices = [Index("startAt"), Index("endAt"), Index("gapId")])
+data class ActivityEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val categoryId: String,
+    val startAt: Long,
+    val endAt: Long,
+    val note: String?,
+    /** The gap this entry answered, if any; deleting the entry reopens the gap. */
+    val gapId: Long?,
+    val createdAt: Long,
+)
+
+enum class GapStatus { PENDING, FILLED, DISMISSED }
+
+/** An unaccounted period the app asked about. Asked once; never re-notified. */
+@Entity(tableName = "gaps", indices = [Index(value = ["startAt", "endAt"], unique = true)])
+data class GapEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val startAt: Long,
+    val endAt: Long,
+    val status: GapStatus,
+    val detectedAt: Long,
+)

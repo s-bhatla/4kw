@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A grid of weeks: most lived, one current, the rest still open. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#E8E2D4" android:pathData="M33,33h9v9h-9z M45,33h9v9h-9z M57,33h9v9h-9z M69,33h9v9h-9z" />
+    <path android:fillColor="#E8E2D4" android:pathData="M33,45h9v9h-9z M45,45h9v9h-9z M57,45h9v9h-9z M69,45h9v9h-9z" />
+    <path android:fillColor="#E8E2D4" android:pathData="M33,57h9v9h-9z M45,57h9v9h-9z" />
+    <path android:fillColor="#C4A143" android:pathData="M57,57h9v9h-9z" />
+    <path android:strokeColor="#E8E2D4" android:strokeWidth="1.5" android:fillColor="#00000000"
+        android:pathData="M69.75,57.75h7.5v7.5h-7.5z M33.75,69.75h7.5v7.5h-7.5z M45.75,69.75h7.5v7.5h-7.5z M57.75,69.75h7.5v7.5h-7.5z M69.75,69.75h7.5v7.5h-7.5z" />
+</vector>
