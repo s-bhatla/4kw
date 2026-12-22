@@ -203,10 +203,12 @@ Marks are near-square: 2dp corners on month cells, the run detail panel and the 
 - M3 FilterChip with a circular category dot as leading icon; selected uses Surface 3 container.
 - Category picker: one wrapping row of category chips. Choosing a category that has subcategories adds a labelMedium caption ("Health, more precisely (optional)") and a second row of subcategory chips with shade dots. One tap on a category is already a full answer; tapping the chosen subcategory again clears it.
 
-### Categories screen and colour field
+### Categories screen and colour lines
 - Settings › Categories and colours: plain rows (14dp dot + titleSmall for categories, indented 10dp dot + bodyMedium in Text 2 for subcategories), hairline between categories, an "Add to …" text button under each, "Add category" at the end. No cards.
-- Editing happens in a bottom sheet: name field, for subcategories a "A shade of …" switch (on = automatic shade), and otherwise the colour field.
-- Colour field: 160dp tall, hue across and OKLCH lightness 0.92→0.38 down at chroma 0.16. Every colour in use (categories, subcategories, unknown grey, pending red) sits on it as a 5dp dot ringed in ground; the pick is corner brackets edged in ground. Below it a 28dp swatch, the hex in mono-small, and either "Clear of the colours in use" (Text 3) or "Too close to …" in error red; Save stays disabled while too close (under 0.05 in OKLab). A new category starts at the point of the field farthest from every colour in use.
+- Editing happens in a bottom sheet: the name field, then the category's hue line or the subcategory's shade line.
+- Hue line (categories): a 32dp horizontal strip of every hue at OKLCH lightness 0.72, chroma 0.16. The other categories, unknown grey and pending red sit in an 18dp row above it as 5dp dots ringed in ground, at their own hue. Tap or drag along it; the pick is corner brackets edged in ground. A pick clashes when it is under 0.05 from a colour in OKLab or, for two vivid colours, within 15° of hue. A new category starts at the free hue farthest from the rest, never purple.
+- Shade line (subcategories): a 44dp × 220dp vertical strip of the category's own hue and chroma, light (L 0.93) at the top to dark (L 0.32) at the bottom. The category and its other subcategories are marked beside it at their lightness, joined by an Outline tick and named in labelSmall Text 2. Tap or drag down it; a clash is under 0.05 in OKLab. Until the owner moves the pick, the subcategory keeps its automatic shade and follows the category's colour.
+- Below either line: a 28dp swatch, the hex in mono-small, and "Clear of the colours in use" (Text 3) or "Too close to …" in error red; Save stays disabled while the owner's pick clashes.
 
 ### Updates
 - Settings › Updates: installed version in mono, "Check for updates", then release notes and "Download and install X" with a linear progress bar. Installs go through Android's own confirmation.

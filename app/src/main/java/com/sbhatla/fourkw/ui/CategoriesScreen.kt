@@ -25,7 +25,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -138,15 +137,18 @@ private fun EditorSheet(editing: Editing, catalog: Catalog, viewModel: MainViewM
         is Editing.EditSubcategory -> editing.subcategory.id
         else -> null
     }
-    val taken = remember(catalog, selfId) {
-        catalog.categories.filter { it.id != selfId }.map { TakenColour(it.label, it.argb) } +
-            catalog.categories.flatMap { c ->
-                catalog.subcategoriesOf(c).filter { it.id != selfId }.map { TakenColour("${c.label} · ${it.label}", it.argb) }
-            } +
-            listOf(TakenColour("unknown time", Ink.Unknown.argb), TakenColour("questions waiting", Ink.Red.argb))
+    // A category is kept apart from the other categories; a subcategory from its category and its siblings.
+    val taken = remember(catalog, selfId, parent) {
+        if (parent == null) {
+            catalog.categories.filter { it.id != selfId }.map { TakenColour(it.label, it.argb) } +
+                listOf(TakenColour("unknown time", Ink.Unknown.argb), TakenColour("questions waiting", Ink.Red.argb))
+        } else {
+            listOf(TakenColour(parent.label, parent.argb)) +
+                catalog.subcategoriesOf(parent).filter { it.id != selfId }.map { TakenColour(it.label, it.argb) }
+        }
     }
-    // The shade a subcategory gets when it has no colour of its own.
-    val shade: Long? = parent?.let { p ->
+    // The shade a new subcategory gets without a pick; it keeps following the category colour.
+    val automatic: Long? = parent?.let { p ->
         val siblings = catalog.subcategoriesOf(p)
         val index = (editing as? Editing.EditSubcategory)?.let { siblings.indexOf(it.subcategory) } ?: siblings.size
         Shades.of(p.argb, index)
@@ -161,26 +163,26 @@ private fun EditorSheet(editing: Editing, catalog: Catalog, viewModel: MainViewM
             },
         )
     }
-    var useShade by rememberSaveable(editing) {
-        mutableStateOf(editing is Editing.NewSubcategory || (editing as? Editing.EditSubcategory)?.subcategory?.customArgb == null && parent != null)
-    }
     var colour by rememberSaveable(editing) {
         mutableLongStateOf(
             when (editing) {
                 is Editing.EditCategory -> editing.category.argb
                 is Editing.EditSubcategory -> editing.subcategory.argb
-                else -> Palette.freest(taken.map { it.argb })
+                is Editing.NewSubcategory -> automatic!!
+                Editing.NewCategory -> Palette.freest(taken.map { it.argb })
             },
         )
     }
-    val shown = if (parent != null && useShade) shade!! else colour
-    val nearest = nearestTaken(shown, taken)
-    val clear = (parent != null && useShade) || nearest == null || nearest.second >= Palette.MIN_DISTANCE
+    // Until the owner moves the pick, a subcategory without its own colour stays automatic.
+    var picked by rememberSaveable(editing) { mutableStateOf((editing as? Editing.EditSubcategory)?.subcategory?.customArgb != null) }
+    val clash = clashWith(colour, taken, byHue = parent == null)
+    // An automatic shade is the app's choice, so only the owner's own pick is held to the distance.
+    val clear = (parent != null && !picked) || clash == null
 
     ModalBottomSheet(
         onDismissRequest = onDone,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        // Dragging on the colour field must not pull the sheet down.
+        // Dragging along a colour line must not pull the sheet down.
         sheetGesturesEnabled = false,
         containerColor = Ink.Surface2,
     ) {
@@ -198,24 +200,24 @@ private fun EditorSheet(editing: Editing, catalog: Catalog, viewModel: MainViewM
                 style = MaterialTheme.typography.titleMedium,
             )
             OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            if (parent != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("A shade of ${parent.label}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = useShade, onCheckedChange = { useShade = it })
-                }
-            }
-            if (parent == null || !useShade) {
+            if (parent == null) {
                 Text("Colour", style = MaterialTheme.typography.labelLarge)
-                ColourField(colour, taken, onPick = { colour = it })
+                HueLine(colour, taken, onPick = { colour = it })
+            } else {
+                Text("Shade of ${parent.label}", style = MaterialTheme.typography.labelLarge)
+                ShadeLine(parent.argb, colour, taken, onPick = {
+                    colour = it
+                    picked = true
+                })
             }
-            ColourReadout(shown, nearest)
+            ColourReadout(colour, clash)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDone) { Text("Cancel") }
                 Button(
                     enabled = name.isNotBlank() && clear,
                     onClick = {
                         val label = name.trim()
-                        val own = colour.takeUnless { parent != null && useShade }
+                        val own = colour.takeIf { picked }
                         when (editing) {
                             Editing.NewCategory -> viewModel.addCategory(label, colour)
                             is Editing.EditCategory -> viewModel.updateCategory(editing.category, label, colour)

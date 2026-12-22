@@ -1,5 +1,7 @@
 package com.sbhatla.fourkw.domain
 
+import kotlin.math.abs
+
 /**
  * Something time can be filed under. Identity is the persisted [id]; the label and colour can be
  * edited, so two instances with the same id are the same category whatever they look like.
@@ -126,34 +128,51 @@ class Catalog(categoryRows: List<CategoryRow>, subcategoryRows: List<Subcategory
 }
 
 /**
- * The colour field the owner picks from: every hue across, lightness down, at one vivid chroma
- * (lowered only where sRGB can't show it).
+ * What the owner picks colours from. A category takes a hue from the hue line, every hue at one
+ * lightness and chroma; a subcategory takes a lightness from its category's shade line, the
+ * category's own hue and chroma from light to dark. sRGB lowers chroma where it must.
  */
 object Palette {
     /** Two colours closer than this in OKLab are too easily confused on the timeline. */
     const val MIN_DISTANCE = 0.05
+    const val HUE_LIGHTNESS = 0.72
     const val CHROMA = 0.16
-    const val LIGHTEST = 0.92
-    const val DARKEST = 0.38
 
-    /** The field's colour at [hue] degrees and lightness [l]. */
-    fun at(hue: Double, l: Double): Long = Oklch(l.coerceIn(DARKEST, LIGHTEST), CHROMA, ((hue % 360) + 360) % 360).toArgb()
+    /** On the hue line, two vivid colours whose hues are closer than this read as the same colour. */
+    const val MIN_HUE_GAP = 15.0
 
-    /** The point of the field farthest from every colour in [taken], as a starting suggestion. */
+    /** Below this chroma a colour is a grey, and its hue says nothing. */
+    private const val GREY_CHROMA = 0.05
+
+    /**
+     * Whether [a] and [b] are too alike to tell apart on the timeline. On the hue line ([byHue]) a vivid
+     * pick must also keep [MIN_HUE_GAP] from every vivid colour, since lightness there is fixed.
+     */
+    fun clashes(a: Long, b: Long, byHue: Boolean): Boolean {
+        if (Oklch.distance(a, b) < MIN_DISTANCE) return true
+        if (!byHue) return false
+        val p = Oklch.fromArgb(a)
+        val q = Oklch.fromArgb(b)
+        return p.c >= GREY_CHROMA && q.c >= GREY_CHROMA && abs((p.h - q.h + 540) % 360 - 180) < MIN_HUE_GAP
+    }
+
+    /** Purple stays out of the suggestions (the No Purple rule); it can still be picked. */
+    private val PURPLE = 285.0..335.0
+
+    /** The hue line at [hue] degrees. */
+    fun hue(hue: Double): Long = Oklch(HUE_LIGHTNESS, CHROMA, ((hue % 360) + 360) % 360).toArgb()
+
+    /** [base]'s hue and chroma at lightness [l], kept within the range shades use. */
+    fun shade(base: Long, l: Double): Long = Oklch.fromArgb(base).copy(l = l.coerceIn(Shades.MIN_L, Shades.MAX_L)).toArgb()
+
+    /**
+     * A starting suggestion for a new category: of the hues that clash with nothing in [taken], the one
+     * farthest from all of it (or simply the farthest when every hue clashes with something).
+     */
     fun freest(taken: List<Long>): Long {
-        var best = at(0.0, 0.7)
-        var bestDistance = -1.0
-        for (h in 0 until 360 step 10) {
-            for (step in 0..6) {
-                val candidate = at(h.toDouble(), DARKEST + (LIGHTEST - DARKEST) * step / 6)
-                val nearest = taken.minOfOrNull { Oklch.distance(candidate, it) } ?: Double.MAX_VALUE
-                if (nearest > bestDistance) {
-                    best = candidate
-                    bestDistance = nearest
-                }
-            }
-        }
-        return best
+        val candidates = (0 until 360 step 5).map { it.toDouble() }.filter { it !in PURPLE }.map(::hue)
+        val free = candidates.filter { c -> taken.none { clashes(c, it, byHue = true) } }
+        return free.ifEmpty { candidates }.maxBy { c -> taken.minOfOrNull { Oklch.distance(c, it) } ?: Double.MAX_VALUE }
     }
 }
 
@@ -163,8 +182,8 @@ object Palette {
  */
 object Shades {
     const val STEP = 0.06
-    private const val MIN_L = 0.32
-    private const val MAX_L = 0.93
+    const val MIN_L = 0.32
+    const val MAX_L = 0.93
 
     /** Shade [index] of [baseArgb]: one step lighter, one darker, two lighter, …, skipping steps outside the usable range. */
     fun of(baseArgb: Long, index: Int): Long {

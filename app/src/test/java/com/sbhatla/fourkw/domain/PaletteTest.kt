@@ -1,6 +1,7 @@
 package com.sbhatla.fourkw.domain
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,9 +43,35 @@ class PaletteTest {
     }
 
     @Test
-    fun `the suggested colour for something new keeps clear of every colour in use`() {
-        val suggestion = Palette.freest(swatches.map { it.argb })
-        swatches.forEach { assertTrue(it.name, Oklch.distance(suggestion, it.argb) >= Palette.MIN_DISTANCE) }
+    fun `the suggested colour for a new category keeps clear of every category and is not purple`() {
+        val suggestion = Palette.freest(catalog.categories.map { it.argb })
+        catalog.categories.forEach { assertFalse(it.label, Palette.clashes(suggestion, it.argb, byHue = true)) }
+        val hue = Oklch.fromArgb(suggestion).h
+        assertTrue("suggested hue $hue is purple", hue !in 285.0..335.0)
+    }
+
+    @Test
+    fun `on the hue line a vivid pick near another vivid hue clashes even when lightness differs`() {
+        val health = catalog.category(Builtin.HEALTH).argb
+        val nearHealth = Palette.hue(Oklch.fromArgb(health).h + 5)
+        assertTrue(Oklch.distance(nearHealth, health) >= Palette.MIN_DISTANCE)
+        assertTrue(Palette.clashes(nearHealth, health, byHue = true))
+        assertFalse(Palette.clashes(nearHealth, health, byHue = false))
+        // Greys have no meaningful hue: only real closeness counts against them.
+        val screen = catalog.category(Builtin.SCREEN).argb
+        assertFalse(Palette.clashes(Palette.hue(Oklch.fromArgb(screen).h), screen, byHue = true))
+    }
+
+    @Test
+    fun `the hue line holds lightness and the shade line holds the category's hue`() {
+        listOf(30.0, 150.0, 250.0).forEach { assertEquals(Palette.HUE_LIGHTNESS, Oklch.fromArgb(Palette.hue(it)).l, 0.01) }
+        val health = catalog.category(Builtin.HEALTH)
+        val base = Oklch.fromArgb(health.argb)
+        listOf(0.4, 0.6, 0.85).forEach { l ->
+            val shade = Oklch.fromArgb(Palette.shade(health.argb, l))
+            assertEquals(l, shade.l, 0.01)
+            assertTrue("hue drifts at L $l", abs((shade.h - base.h + 540) % 360 - 180) <= 3.0)
+        }
     }
 
     @Test
