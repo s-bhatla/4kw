@@ -24,6 +24,18 @@ data class LocationSampleEntity(
     val accuracyM: Float,
 )
 
+/** One app continuously in front, from Android's usage record. Only sessions that have ended are stored. */
+@Entity(
+    tableName = "app_sessions",
+    indices = [Index(value = ["packageName", "startAt"], unique = true), Index("startAt")],
+)
+data class AppSessionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val packageName: String,
+    val startAt: Long,
+    val endAt: Long,
+)
+
 @Entity(tableName = "places")
 data class PlaceEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -33,6 +45,7 @@ data class PlaceEntity(
     val radiusM: Int,
     val kind: PlaceKind,
     val categoryId: String,
+    val subcategoryId: String? = null,
 )
 
 /** Something the person said they did. Overrides every inferred source for its time range. */
@@ -40,6 +53,7 @@ data class PlaceEntity(
 data class ActivityEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val categoryId: String,
+    val subcategoryId: String? = null,
     val startAt: Long,
     val endAt: Long,
     val note: String?,

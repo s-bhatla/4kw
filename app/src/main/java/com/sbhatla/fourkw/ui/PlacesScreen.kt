@@ -37,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sbhatla.fourkw.domain.Category
 import com.sbhatla.fourkw.domain.KnownPlace
 import com.sbhatla.fourkw.domain.PlaceKind
+import com.sbhatla.fourkw.domain.Subcategory
 
 private val radiusOptions = listOf(75, 150, 300, 500)
 
@@ -77,7 +78,9 @@ fun PlacesScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
         AddPlaceDialog(
             suggestHome = !hasHome,
             onDismiss = { adding = false },
-            onSave = { name, kind, category, radius, report -> viewModel.addPlaceHere(name, kind, category, radius, report) },
+            onSave = { name, kind, category, subcategory, radius, report ->
+                viewModel.addPlaceHere(name, kind, category, subcategory, radius, report)
+            },
         )
     }
 }
@@ -88,10 +91,14 @@ private fun PlaceCard(place: KnownPlace, onDelete: () -> Unit) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(place.name, style = MaterialTheme.typography.titleMedium)
-                val counts = if (place.kind == PlaceKind.HOME) "Home base" else "Counts as ${place.category.label}"
+                val counts = if (place.kind == PlaceKind.HOME) {
+                    "Home base"
+                } else {
+                    "Counts as " + listOfNotNull(place.subcategory?.label, place.category.label).joinToString(" · ")
+                }
                 Text("${place.kind.label} · ${place.radiusM} m · $counts", style = MaterialTheme.typography.bodySmall)
             }
-            if (place.kind != PlaceKind.HOME) ColorDot(place.category.color, 14)
+            if (place.kind != PlaceKind.HOME) ColorDot(place.subcategory?.color ?: place.category.color, 14)
             IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Remove ${place.name}") }
         }
     }
@@ -102,15 +109,18 @@ private fun PlaceCard(place: KnownPlace, onDelete: () -> Unit) {
 private fun AddPlaceDialog(
     suggestHome: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, PlaceKind, Category, Int, (String?) -> Unit) -> Unit,
+    onSave: (String, PlaceKind, Category, Subcategory?, Int, (String?) -> Unit) -> Unit,
 ) {
     var kind by remember { mutableStateOf(if (suggestHome) PlaceKind.HOME else PlaceKind.GYM) }
     var name by remember { mutableStateOf(if (suggestHome) "Home" else "") }
     var category by remember { mutableStateOf<Category?>(null) }
+    var subcategory by remember { mutableStateOf<Subcategory?>(null) }
     var radius by remember { mutableStateOf(150) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val resolvedCategory = kind.defaultCategory ?: category ?: if (kind == PlaceKind.HOME) Category.OTHER else null
+    val resolvedSubcategory = kind.defaultSubcategory ?: subcategory.takeIf { kind == PlaceKind.OTHER }
+    val resolvedCategory = resolvedSubcategory?.category
+        ?: if (kind == PlaceKind.HOME) Category.OTHER else category.takeIf { kind == PlaceKind.OTHER }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -128,7 +138,10 @@ private fun AddPlaceDialog(
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (kind == PlaceKind.OTHER) {
                     Text("Time here counts as", style = MaterialTheme.typography.labelLarge)
-                    CategoryChips(selected = category, onSelect = { category = it }, options = Category.assignable - Category.SLEEP)
+                    CategoryPicker(category, subcategory, onSelect = { c, s ->
+                        category = c
+                        subcategory = s
+                    }, options = Category.entries - Category.SLEEP)
                 }
                 Text("Radius", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -144,7 +157,7 @@ private fun AddPlaceDialog(
                 enabled = !saving && name.isNotBlank() && resolvedCategory != null,
                 onClick = {
                     saving = true
-                    onSave(name.trim(), kind, resolvedCategory!!, radius) { message ->
+                    onSave(name.trim(), kind, resolvedCategory!!, resolvedSubcategory, radius) { message ->
                         saving = false
                         if (message == null) onDismiss() else error = message
                     }

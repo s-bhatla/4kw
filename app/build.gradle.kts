@@ -38,6 +38,9 @@ android {
     buildFeatures {
         compose = true
     }
+
+    // Exported Room schemas, so migration tests can build each old version.
+    sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
 }
 
 kotlin {
@@ -69,4 +72,8 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.room.testing)
+    constraints {
+        implementation(libs.kotlinx.serialization.core)
+    }
 }

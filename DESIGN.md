@@ -15,17 +15,17 @@ colors:
   red: "#E5483D"
   unknown: "#4A4C53"
   category-work: "#4C8DF6"
-  category-exercise: "#3DD68C"
   category-social: "#FF8A3D"
-  category-travel: "#2EC4C9"
-  category-chores: "#C9A227"
+  category-health: "#3DD68C"
+  category-vacation: "#2EC4C9"
+  category-errands: "#AF8B5E"
+  category-learning: "#55C6F4"
+  category-hobby: "#FF6FA8"
   category-meals: "#F2C94C"
   category-relax: "#A3E048"
-  category-hobby: "#FF6FA8"
-  category-commute: "#8C9BAB"
   category-sleep: "#34405A"
-  category-phone: "#5E6672"
-  category-other: "#A08C80"
+  category-screen: "#8C9BAB"
+  category-other: "#807973"
 typography:
   body:
     fontFamily: "Roboto Flex"
@@ -124,7 +124,9 @@ Neutral ink with a fixed categorical palette; nothing else carries hue.
 - **Pending Red** (red): only for pending questions — the minute-dashed pending line and its label and time range — and M3 `error`. Never for unknown time.
 
 ### Tertiary: the category palette
-Each category has one colour, identical in the month cells, the ruled lines, the ring, the legend and the chips: Work (category-work), Exercise (category-exercise), Going out (category-social), Travel (category-travel), Chores (category-chores), Meals (category-meals), Relaxing (category-relax), Hobby (category-hobby), Commute (category-commute), Sleep (category-sleep), On phone (category-phone, observed only, never assignable), Other (category-other).
+Each category has one colour, identical in the month cells, the ruled lines, the ring, the legend and the chips: Work (category-work), Social (category-social), Health (category-health), Vacation (category-vacation), Errands (category-errands), Learning (category-learning), Hobbies (category-hobby), Meals (category-meals), Relaxing (category-relax), Sleep (category-sleep), Screen time (category-screen, also the phone-in-use edge marks), Other (category-other).
+
+**Subcategory shades.** A subcategory (Work: Working, Office, Commute; Social: Going out, Friends, Family; Health: Gym, Walk, Running, Exercise; Errands: Paperwork, Groceries, Shopping, Chores; Screen time: YouTube, Instagram) is drawn in a shade of its category: the category colour stepped 0.06 in OKLCH lightness with hue held (one step lighter, one darker, two lighter, …, within L 0.32–0.93), chroma lowered only to stay in sRGB. Shades appear only where a single stretch of time is drawn (ruled lines, picker and place dots); the month cells, ring and legend stay at category level. Every category colour and every shade stays at least 0.05 apart in OKLab, and every shade within 3° of its category's hue.
 
 ### Neutral
 - **Ground** (ground): screen background, M3 `background`/`surface`; also the 62%-alpha plate behind dates on filled cells.
@@ -138,7 +140,7 @@ Each category has one colour, identical in the month cells, the ruled lines, the
 - **Unknown Grey** (unknown): observed but unexplained time, always drawn as minute dashes or as a dashed outline swatch, never as a solid fill in the timeline.
 
 ### Named Rules
-**The Colour Is Data Rule.** Hue appears only as a category colour or as pending red. Chrome, controls and emphasis stay in the neutral ink.
+**The Colour Is Data Rule.** Hue appears only as a category colour, a subcategory shade or pending red. Chrome, controls and emphasis stay in the neutral ink.
 
 **The Unknown Is Never Red Rule.** Unknown time is minute-dashed grey; red means only "a question is waiting for you."
 
@@ -185,10 +187,10 @@ Marks are near-square: 2dp corners on month cells, the run detail panel and the 
 - **Selected:** corner brackets for the day, or across the week row in week mode.
 
 ### Ruled day (signature)
-- One line per 15 minutes on a 14dp pitch; category lines 3dp solid; unknown lines are 15 short grey dashes (one per minute); pending lines are 15 red dashes.
+- One line per 15 minutes on a 14dp pitch; category lines 3dp solid, in the subcategory's shade when one is set; unknown lines are 15 short grey dashes (one per minute); pending lines are 15 red dashes.
 - Ruler axis ticks: 9dp major (Text 3), 6dp hour (Outline), 3dp quarter (Hairline), hour numbers in mono-tiny.
 - Run labels appear at changes in Text 2 (red when pending), followed by a mono-small range.
-- Phone edge marks in category-phone, proportional height, minimum 3dp.
+- Phone edge marks in category-screen, proportional height, minimum 3dp.
 - Now line: 1dp Bright Ink rule with a "NOW" mono-tiny stamp.
 - Selecting a run brackets only its outer corners and opens the run detail panel (Surface 1, hairline border, 2dp corners) inline.
 
@@ -197,6 +199,7 @@ Marks are near-square: 2dp corners on month cells, the run detail panel and the 
 
 ### Chips
 - M3 FilterChip with a circular category dot as leading icon; selected uses Surface 3 container.
+- Category picker: one wrapping row of category chips. Choosing a category that has subcategories adds a labelMedium caption ("Health, more precisely (optional)") and a second row of subcategory chips with shade dots. One tap on a category is already a full answer; tapping the chosen subcategory again clears it.
 
 ### Navigation
 - M3 NavigationBar with standard items; indicator in Surface 3, ink icons and Roboto Flex labels.

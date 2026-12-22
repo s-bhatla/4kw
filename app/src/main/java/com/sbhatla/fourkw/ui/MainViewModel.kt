@@ -18,9 +18,11 @@ import com.sbhatla.fourkw.domain.GapInfo
 import com.sbhatla.fourkw.domain.Interval
 import com.sbhatla.fourkw.domain.KnownPlace
 import com.sbhatla.fourkw.domain.PlaceKind
+import com.sbhatla.fourkw.domain.Subcategory
 import com.sbhatla.fourkw.tracking.LocationTracker
 import com.sbhatla.fourkw.tracking.Notifications
 import com.sbhatla.fourkw.tracking.Tracking
+import com.sbhatla.fourkw.tracking.UsageSync
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -36,8 +38,9 @@ data class PermissionState(
     val location: Boolean,
     val backgroundLocation: Boolean,
     val batteryUnrestricted: Boolean,
+    val usageAccess: Boolean,
 ) {
-    val complete: Boolean get() = notifications && location && backgroundLocation && batteryUnrestricted
+    val complete: Boolean get() = notifications && location && backgroundLocation && batteryUnrestricted && usageAccess
 
     companion object {
         fun read(context: Context): PermissionState = PermissionState(
@@ -46,6 +49,7 @@ data class PermissionState(
             location = LocationTracker.hasForegroundPermission(context),
             backgroundLocation = LocationTracker.hasBackgroundPermission(context),
             batteryUnrestricted = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName),
+            usageAccess = UsageSync.hasAccess(context),
         )
     }
 }
@@ -78,7 +82,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onResume() {
         refreshPermissions()
-        if (config.value.trackingEnabled) Tracking.start(context)
+        if (config.value.trackingEnabled) {
+            Tracking.start(context)
+            viewModelScope.launch { UsageSync.sync(context) }
+        }
     }
 
     fun refreshPermissions() {
@@ -107,26 +114,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!date.isAfter(repository.today())) selectedDate.value = date
     }
 
-    fun fillGap(gapId: Long, category: Category, note: String?) = launchThenSyncNotification {
-        repository.fillGap(gapId, category, note)
+    fun fillGap(gapId: Long, category: Category, subcategory: Subcategory?, note: String?) = launchThenSyncNotification {
+        repository.fillGap(gapId, category, subcategory, note)
     }
 
     fun dismissGap(gapId: Long) = launchThenSyncNotification { repository.dismissGap(gapId) }
 
-    fun relabel(interval: Interval, category: Category, note: String?) = viewModelScope.launch {
-        repository.addActivity(interval, category, note)
+    fun relabel(interval: Interval, category: Category, subcategory: Subcategory?, note: String?) = viewModelScope.launch {
+        repository.addActivity(interval, category, subcategory, note)
     }
 
     fun deleteActivity(id: Long) = viewModelScope.launch { repository.deleteActivity(id) }
 
-    fun addPlaceHere(name: String, kind: PlaceKind, category: Category, radiusM: Int, onDone: (String?) -> Unit) =
+    fun addPlaceHere(name: String, kind: PlaceKind, category: Category, subcategory: Subcategory?, radiusM: Int, onDone: (String?) -> Unit) =
         viewModelScope.launch {
             val fix = LocationTracker.current(context)
             if (fix == null) {
                 onDone("Couldn't get your current location. Is location on and permitted?")
                 return@launch
             }
-            repository.addPlace(KnownPlace(0, name, fix.lat, fix.lon, radiusM, kind, category))
+            repository.addPlace(KnownPlace(0, name, fix.lat, fix.lon, radiusM, kind, category, subcategory))
             onDone(null)
         }
 

@@ -4,7 +4,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 
-enum class BlockSource { MANUAL, SLEEP, LOCATION, PHONE }
+enum class BlockSource { MANUAL, SLEEP, LOCATION, APP, PHONE }
 
 data class Block(
     val interval: Interval,
@@ -12,7 +12,11 @@ data class Block(
     val source: BlockSource,
     val label: String,
     val activityId: Long? = null,
-)
+    val subcategory: Subcategory? = null,
+) {
+    /** The subcategory's shade when there is one, else the category colour. */
+    val argb: Long get() = subcategory?.argb ?: category.argb
+}
 
 data class GapInfo(val id: Long, val interval: Interval)
 
@@ -40,7 +44,7 @@ object PrimaryLayer {
 /** Everything inferred over a span of observations, before it is cut into reporting days. */
 class Layers private constructor(val phone: PhoneActivity, private val ordered: List<List<Block>>) {
 
-    /** Primary activities within [window]; manual > sleep > known place > out/away > phone. */
+    /** Primary activities within [window]; manual > sleep > known place > out/away > categorized app > phone. */
     fun resolve(window: Interval): List<Block> =
         PrimaryLayer.resolve(window, ordered.map { layer -> layer.filter { it.interval.overlaps(window) } })
 
@@ -53,17 +57,19 @@ class Layers private constructor(val phone: PhoneActivity, private val ordered: 
             fixes: List<Fix>,
             places: List<KnownPlace>,
             manual: List<Block>,
+            apps: List<AppSession>,
         ): Layers {
             val phone = PhoneActivity.derive(signals, now)
             val sleep = phone.idles.filter { SleepRule.isSleep(it, config, zone) }
                 .map { Block(it, Category.SLEEP, BlockSource.SLEEP, "Sleep") }
             val slots = LocationSlots.derive(fixes, places, config.farAwayKm, config.placeMinDwellMinutes, now)
             val placeBlocks = slots.filter { it.kind == SlotKind.PLACE }
-                .map { Block(it.interval, it.category, BlockSource.LOCATION, it.label) }
+                .map { Block(it.interval, it.category, BlockSource.LOCATION, it.label, subcategory = it.subcategory) }
             val roamingBlocks = slots.filter { it.kind != SlotKind.PLACE }
-                .map { Block(it.interval, it.category, BlockSource.LOCATION, it.label) }
-            val phoneBlocks = phone.sessions.map { Block(it, Category.PHONE, BlockSource.PHONE, "Phone") }
-            return Layers(phone, listOf(manual, sleep, placeBlocks, roamingBlocks, phoneBlocks))
+                .map { Block(it.interval, it.category, BlockSource.LOCATION, it.label, subcategory = it.subcategory) }
+            val appBlocks = AppUsage.screenBlocks(apps, phone.sessions)
+            val phoneBlocks = phone.sessions.map { Block(it, Category.SCREEN, BlockSource.PHONE, "Phone") }
+            return Layers(phone, listOf(manual, sleep, placeBlocks, roamingBlocks, appBlocks, phoneBlocks))
         }
     }
 }

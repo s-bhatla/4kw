@@ -31,7 +31,7 @@ class RuledDayTest {
             now = at(19),
             life = listOf(
                 block(at(4), at(17, 35), Category.WORK),
-                block(at(17, 35), at(18, 50), Category.EXERCISE, "Gym", BlockSource.LOCATION),
+                block(at(17, 35), at(18, 50), Category.HEALTH, "Gym", BlockSource.LOCATION),
                 block(at(18, 50), at(19), Category.MEALS),
             ),
         )
@@ -39,7 +39,7 @@ class RuledDayTest {
         assertEquals(60, slices.size)
         // 17:30–17:45 is 5 min work, 10 min gym: gym wins the line.
         val line1730 = slices.first { it.interval.start == at(17, 30) }
-        assertEquals(Category.EXERCISE, line1730.category)
+        assertEquals(Category.HEALTH, line1730.category)
         assertTrue(line1730.runStart)
         // The run's label shows the block's real start, not the rounded line.
         assertEquals(Interval(at(17, 35), at(18, 50)), line1730.run)

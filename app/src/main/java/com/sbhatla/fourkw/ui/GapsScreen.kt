@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sbhatla.fourkw.domain.Category
 import com.sbhatla.fourkw.domain.GapInfo
+import com.sbhatla.fourkw.domain.Subcategory
 import com.sbhatla.fourkw.util.Format
 
 @Composable
@@ -52,7 +53,7 @@ fun GapsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                 GapEditor(
                     gap = gap,
                     modifier = Modifier.padding(16.dp),
-                    onSave = { category, note -> viewModel.fillGap(gap.id, category, note) },
+                    onSave = { category, subcategory, note -> viewModel.fillGap(gap.id, category, subcategory, note) },
                     onLeaveUnknown = { viewModel.dismissGap(gap.id) },
                 )
             }
@@ -63,11 +64,12 @@ fun GapsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
 @Composable
 fun GapEditor(
     gap: GapInfo,
-    onSave: (Category, String?) -> Unit,
+    onSave: (Category, Subcategory?, String?) -> Unit,
     onLeaveUnknown: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var category by rememberSaveable(gap.id) { mutableStateOf<Category?>(null) }
+    var subcategory by rememberSaveable(gap.id) { mutableStateOf<Subcategory?>(null) }
     var note by rememberSaveable(gap.id) { mutableStateOf("") }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(Format.date(gap.interval), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -75,7 +77,10 @@ fun GapEditor(
             "${Format.range(gap.interval)}  ·  ${Format.duration(gap.interval.durationMs)}",
             style = MaterialTheme.typography.titleMedium,
         )
-        CategoryChips(selected = category, onSelect = { category = it })
+        CategoryPicker(category, subcategory, onSelect = { c, s ->
+            category = c
+            subcategory = s
+        })
         OutlinedTextField(
             value = note,
             onValueChange = { note = it },
@@ -86,7 +91,7 @@ fun GapEditor(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = onLeaveUnknown) { Text("Leave unknown") }
             Button(
-                onClick = { category?.let { onSave(it, note.trim().ifEmpty { null }) } },
+                onClick = { category?.let { onSave(it, subcategory, note.trim().ifEmpty { null }) } },
                 enabled = category != null,
             ) { Text("Save") }
         }

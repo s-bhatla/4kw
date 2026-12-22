@@ -71,6 +71,7 @@ import com.sbhatla.fourkw.domain.GapInfo
 import com.sbhatla.fourkw.domain.HOUR
 import com.sbhatla.fourkw.domain.Interval
 import com.sbhatla.fourkw.domain.MINUTE
+import com.sbhatla.fourkw.domain.Subcategory
 import com.sbhatla.fourkw.domain.wakingShares
 import com.sbhatla.fourkw.util.Format
 import java.time.LocalDate
@@ -161,8 +162,8 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
         EditSheet(
             target = target,
             onDismiss = { editing = null },
-            onRelabel = { category ->
-                viewModel.relabel(target.interval, category, null)
+            onRelabel = { category, subcategory ->
+                viewModel.relabel(target.interval, category, subcategory, null)
                 editing = null
             },
             onDelete = {
@@ -417,16 +418,20 @@ private fun Swatch(category: Category?) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EditSheet(target: EditTarget, onDismiss: () -> Unit, onRelabel: (Category) -> Unit, onDelete: () -> Unit) {
+private fun EditSheet(target: EditTarget, onDismiss: () -> Unit, onRelabel: (Category, Subcategory?) -> Unit, onDelete: () -> Unit) {
     var choice by remember(target) { mutableStateOf<Category?>(null) }
+    var subChoice by remember(target) { mutableStateOf<Subcategory?>(null) }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Ink.Surface2) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("What was this?", style = MaterialTheme.typography.titleMedium)
             Text("${Format.range(target.interval)} · ${Format.duration(target.interval.durationMs)}", style = Mono.Small, color = Ink.Text2)
-            CategoryChips(selected = choice, onSelect = { choice = it })
+            CategoryPicker(choice, subChoice, onSelect = { c, s ->
+                choice = c
+                subChoice = s
+            })
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 if (target.block?.source == BlockSource.MANUAL) TextButton(onClick = onDelete) { Text("Remove entry") }
-                Button(onClick = { choice?.let(onRelabel) }, enabled = choice != null) { Text("Save") }
+                Button(onClick = { choice?.let { onRelabel(it, subChoice) } }, enabled = choice != null) { Text("Save") }
             }
         }
     }
@@ -440,8 +445,8 @@ private fun AnswerSheet(gap: GapInfo, viewModel: MainViewModel, onDone: () -> Un
             Text("What were you doing?", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
             GapEditor(
                 gap = gap,
-                onSave = { category, note ->
-                    viewModel.fillGap(gap.id, category, note)
+                onSave = { category, subcategory, note ->
+                    viewModel.fillGap(gap.id, category, subcategory, note)
                     onDone()
                 },
                 onLeaveUnknown = {

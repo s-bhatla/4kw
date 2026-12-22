@@ -55,7 +55,8 @@ object RuledDay {
         }
 
         fun sameRun(a: Raw, b: Raw) = a.kind == b.kind && when (a.kind) {
-            SliceKind.LIFE -> a.block!!.category == b.block!!.category && a.block.label == b.block.label && a.block.source == b.block.source
+            SliceKind.LIFE -> a.block!!.category == b.block!!.category && a.block.subcategory == b.block.subcategory &&
+                a.block.label == b.block.label && a.block.source == b.block.source
             SliceKind.PENDING -> a.gap == b.gap
             SliceKind.UNKNOWN -> true
         }

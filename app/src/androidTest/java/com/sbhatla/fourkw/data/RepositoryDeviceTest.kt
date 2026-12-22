@@ -10,6 +10,9 @@ import com.sbhatla.fourkw.domain.Interval
 import com.sbhatla.fourkw.domain.KnownPlace
 import com.sbhatla.fourkw.domain.PhoneEventType
 import com.sbhatla.fourkw.domain.PlaceKind
+import com.sbhatla.fourkw.domain.Subcategory
+import com.sbhatla.fourkw.domain.UsageKind
+import com.sbhatla.fourkw.domain.UsageSignal
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -38,7 +41,7 @@ class RepositoryDeviceTest {
         date.plusDays(dayOffset).atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
 
     private val home = KnownPlace(0, "Home", 12.9716, 77.5946, 150, PlaceKind.HOME, Category.OTHER)
-    private val gym = KnownPlace(0, "Gym", 12.9816, 77.5946, 100, PlaceKind.GYM, Category.EXERCISE)
+    private val gym = KnownPlace(0, "Gym", 12.9816, 77.5946, 100, PlaceKind.GYM, Category.HEALTH, Subcategory.GYM)
 
     @Before
     fun setUp() {
@@ -117,7 +120,8 @@ class RepositoryDeviceTest {
         assertEquals(listOf(Interval(at(18, 20), at(19, 30))), idle(at(16, 55), at(19, 30)))
 
         val day = repository.observeDay(date).first()
-        val gymBlock = day.life.single { it.category == Category.EXERCISE }
+        val gymBlock = day.life.single { it.category == Category.HEALTH }
+        assertEquals(Subcategory.GYM, gymBlock.subcategory)
         assertEquals("Gym", gymBlock.label)
         assertEquals(Interval(at(17), at(18, 20)), gymBlock.interval)
     }
@@ -129,11 +133,12 @@ class RepositoryDeviceTest {
         idle(at(14), at(16))
         val gap = repository.observePendingGaps().first().single()
 
-        repository.fillGap(gap.id, Category.CHORES, "groceries")
+        repository.fillGap(gap.id, Category.ERRANDS, Subcategory.GROCERIES, "big shop")
         assertEquals(0, repository.pendingGapCount())
-        val filled = repository.observeDay(date).first().life.single { it.category == Category.CHORES }
+        val filled = repository.observeDay(date).first().life.single { it.category == Category.ERRANDS }
         assertEquals(Interval(at(14), at(16)), filled.interval)
-        assertEquals("groceries", filled.label)
+        assertEquals(Subcategory.GROCERIES, filled.subcategory)
+        assertEquals("big shop", filled.label)
 
         repository.deleteActivity(filled.activityId!!)
         assertEquals(listOf(gap.id), repository.observePendingGaps().first().map { it.id })
@@ -144,11 +149,53 @@ class RepositoryDeviceTest {
         repository.recordPhoneEvent(PhoneEventType.TRACKING_STARTED, at(13))
         repository.recordPhoneEvent(PhoneEventType.UNLOCK, at(13, 1))
         idle(at(14), at(16))
-        repository.fillGap(repository.observePendingGaps().first().single().id, Category.HOBBY, null)
+        repository.fillGap(repository.observePendingGaps().first().single().id, Category.HOBBY, null, null)
 
         val summary = repository.observeCalendar().first().days.getValue(date)
         assertEquals(2 * 60 * 60_000L, summary.segments.single { it.first == Category.HOBBY }.second)
         assertEquals(summary.dayMs, summary.segments.sumOf { it.second } + summary.unknownMs + summary.notCollectedMs)
+    }
+
+    @Test
+    fun anUnnotedEntryIsNamedBySubcategoryAndCountsTowardItsCategory() = runBlocking {
+        repository.recordPhoneEvent(PhoneEventType.TRACKING_STARTED, at(13))
+        repository.recordPhoneEvent(PhoneEventType.UNLOCK, at(13, 1))
+        idle(at(14), at(16))
+        repository.fillGap(repository.observePendingGaps().first().single().id, Category.SOCIAL, Subcategory.FRIENDS, null)
+
+        val day = repository.observeDay(date).first()
+        val entry = day.life.single { it.category == Category.SOCIAL }
+        assertEquals("Friends", entry.label)
+        assertEquals(Subcategory.FRIENDS.argb, entry.argb)
+        assertEquals(2 * 60 * 60_000L, day.totals.single { it.first == Category.SOCIAL }.second)
+    }
+
+    @Test
+    fun theUsageRecordAddsMissedUnlocksOnceAndFilesYouTubeTime() = runBlocking {
+        repository.recordPhoneEvent(PhoneEventType.TRACKING_STARTED, at(13))
+        repository.recordPhoneEvent(PhoneEventType.UNLOCK, at(13) + 2_000) // the broadcast caught this one, 2 s late
+        repository.recordPhoneEvent(PhoneEventType.SCREEN_OFF, at(13, 30))
+        repository.recordPhoneEvent(PhoneEventType.SCREEN_OFF, at(15))
+        val youtube = "com.google.android.youtube"
+        val usage = listOf(
+            UsageSignal(at(13), UsageKind.UNLOCK),
+            UsageSignal(at(14), UsageKind.UNLOCK), // missed by the broadcast
+            UsageSignal(at(14, 10), UsageKind.FOREGROUND, youtube),
+            UsageSignal(at(14, 50), UsageKind.BACKGROUND, youtube),
+            UsageSignal(at(14, 55), UsageKind.FOREGROUND, "com.instagram.android"),
+        )
+
+        val next = repository.ingestUsage(usage, from = at(13), to = at(14, 58))
+        assertEquals("Instagram is still in front, so the next read starts there", at(14, 55), next)
+        // Reading the same stretch again changes nothing.
+        repository.ingestUsage(usage, from = at(13), to = at(14, 58))
+
+        val day = repository.observeDay(date).first()
+        assertEquals(listOf(Interval(at(13) + 2_000, at(13, 30)), Interval(at(14), at(15))), day.phoneSessions)
+        val app = day.life.single { it.subcategory == Subcategory.YOUTUBE }
+        assertEquals(Interval(at(14, 10), at(14, 50)), app.interval)
+        assertEquals("YouTube", app.label)
+        assertEquals(90 * 60_000L - 2_000, day.totals.single { it.first == Category.SCREEN }.second)
     }
 
     private companion object {

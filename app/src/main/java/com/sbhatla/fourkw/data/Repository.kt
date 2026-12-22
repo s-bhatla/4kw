@@ -1,6 +1,8 @@
 package com.sbhatla.fourkw.data
 
 import androidx.room.withTransaction
+import com.sbhatla.fourkw.domain.AppSession
+import com.sbhatla.fourkw.domain.AppUsage
 import com.sbhatla.fourkw.domain.Block
 import com.sbhatla.fourkw.domain.BlockSource
 import com.sbhatla.fourkw.domain.Calendar
@@ -22,6 +24,9 @@ import com.sbhatla.fourkw.domain.PhoneActivity
 import com.sbhatla.fourkw.domain.PhoneEventType
 import com.sbhatla.fourkw.domain.PhoneSignal
 import com.sbhatla.fourkw.domain.ReportingDay
+import com.sbhatla.fourkw.domain.Subcategory
+import com.sbhatla.fourkw.domain.UsageKind
+import com.sbhatla.fourkw.domain.UsageSignal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -34,6 +39,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.abs
 
 class Repository(private val db: AppDatabase, val settings: Settings) {
 
@@ -118,7 +124,7 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
             db.activities().observeOverlapping(from, to),
             db.phoneEvents().observeEarliest(),
         ) { events, fixes, places, activities, earliest -> Observed(events, fixes, places, activities, earliest) }
-        return combine(observations, clock) { o, now ->
+        return combine(observations, db.appSessions().observeOverlapping(from, to), clock) { o, apps, now ->
             val layers = Layers.derive(
                 config = config,
                 zone = zone,
@@ -127,6 +133,7 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
                 fixes = o.fixes.map { it.toFix() },
                 places = o.places.map { it.toKnownPlace() },
                 manual = o.activities.map { it.toBlock() },
+                apps = apps.map { AppSession(it.packageName, Interval(it.startAt, it.endAt)) },
             )
             Triple(layers, o.earliest, now)
         }
@@ -147,11 +154,33 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
 
     suspend fun pendingGapCount(): Int = db.gaps().pendingCount()
 
-    suspend fun fillGap(gapId: Long, category: Category, note: String?) = db.withTransaction {
+    /** When observation began; Android's usage record before it is not read. */
+    suspend fun coverageStart(): Long? = db.phoneEvents().earliest()
+
+    /**
+     * Stores what Android's usage record adds for [from, to): unlocks no broadcast reported, and app
+     * sessions that have ended. Returns where the next read starts: the start of the app still in front,
+     * so its session is read whole once it ends, or [to].
+     */
+    suspend fun ingestUsage(signals: List<UsageSignal>, from: Long, to: Long): Long = db.withTransaction {
+        val known = db.phoneEvents().timesBetween(PhoneEventType.UNLOCK, from - UNLOCK_MATCH_MS, to + UNLOCK_MATCH_MS)
+        val unlocks = signals.filter { it.kind == UsageKind.UNLOCK && it.at in from until to }
+            .map { it.at }
+            .filter { at -> known.none { abs(it - at) <= UNLOCK_MATCH_MS } }
+        db.phoneEvents().insertAll(unlocks.map { PhoneEventEntity(type = PhoneEventType.UNLOCK, at = it) })
+        val sessions = AppUsage.sessions(signals)
+        db.appSessions().insertAll(
+            sessions.closed.map { AppSessionEntity(packageName = it.packageName, startAt = it.interval.start, endAt = it.interval.end) },
+        )
+        sessions.openSince ?: to
+    }
+
+    suspend fun fillGap(gapId: Long, category: Category, subcategory: Subcategory?, note: String?) = db.withTransaction {
         val gap = db.gaps().get(gapId) ?: return@withTransaction
         db.activities().insert(
             ActivityEntity(
                 categoryId = category.id,
+                subcategoryId = subcategory?.id,
                 startAt = gap.startAt,
                 endAt = gap.endAt,
                 note = note,
@@ -164,10 +193,11 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
 
     suspend fun dismissGap(gapId: Long) = db.gaps().setStatus(gapId, GapStatus.DISMISSED)
 
-    suspend fun addActivity(interval: Interval, category: Category, note: String?) {
+    suspend fun addActivity(interval: Interval, category: Category, subcategory: Subcategory?, note: String?) {
         db.activities().insert(
             ActivityEntity(
                 categoryId = category.id,
+                subcategoryId = subcategory?.id,
                 startAt = interval.start,
                 endAt = interval.end,
                 note = note,
@@ -192,6 +222,7 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
                 radiusM = place.radiusM,
                 kind = place.kind,
                 categoryId = place.category.id,
+                subcategoryId = place.subcategory?.id,
             ),
         )
     }
@@ -209,6 +240,9 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
         /** An idle period whose start is older than this is not reconstructed. */
         const val IDLE_LOOKBACK_MS = 3 * DAY
         const val CALENDAR_REFRESH_MS = 5 * MINUTE
+
+        /** The same unlock seen by the broadcast, the lock-screen check and the usage record lands within this. */
+        const val UNLOCK_MATCH_MS = 5_000L
     }
 }
 
@@ -216,12 +250,18 @@ private fun PhoneEventEntity.toSignal() = PhoneSignal(at, type)
 
 private fun LocationSampleEntity.toFix() = Fix(at, lat, lon, accuracyM)
 
-private fun PlaceEntity.toKnownPlace() = KnownPlace(id, name, lat, lon, radiusM, kind, Category.fromId(categoryId))
+private fun PlaceEntity.toKnownPlace() =
+    KnownPlace(id, name, lat, lon, radiusM, kind, Category.fromId(categoryId), Subcategory.fromId(subcategoryId))
 
-private fun ActivityEntity.toBlock() = Block(
-    interval = Interval(startAt, endAt),
-    category = Category.fromId(categoryId),
-    source = BlockSource.MANUAL,
-    label = note?.takeIf { it.isNotBlank() } ?: Category.fromId(categoryId).label,
-    activityId = id,
-)
+private fun ActivityEntity.toBlock(): Block {
+    val category = Category.fromId(categoryId)
+    val subcategory = Subcategory.fromId(subcategoryId)
+    return Block(
+        interval = Interval(startAt, endAt),
+        category = category,
+        source = BlockSource.MANUAL,
+        label = note?.takeIf { it.isNotBlank() } ?: subcategory?.label ?: category.label,
+        activityId = id,
+        subcategory = subcategory,
+    )
+}

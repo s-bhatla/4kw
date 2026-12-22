@@ -32,26 +32,62 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.sbhatla.fourkw.domain.Block
 import com.sbhatla.fourkw.domain.Category
+import com.sbhatla.fourkw.domain.Subcategory
 
 val Category.color: Color get() = Color(argb)
+
+val Subcategory.color: Color get() = Color(argb)
+
+val Block.color: Color get() = Color(argb)
 
 @Composable
 fun ColorDot(color: Color, size: Int = 10) {
     Box(Modifier.size(size.dp).background(color, CircleShape))
 }
 
+/**
+ * A category, then optionally one of its subcategories. One tap is a complete answer; the second
+ * row only narrows it, and tapping the chosen subcategory again goes back to the category alone.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun CategoryChips(selected: Category?, onSelect: (Category) -> Unit, options: List<Category> = Category.assignable) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        options.forEach { category ->
-            FilterChip(
-                selected = selected == category,
-                onClick = { onSelect(category) },
-                label = { Text(category.label) },
-                leadingIcon = { ColorDot(category.color) },
+fun CategoryPicker(
+    category: Category?,
+    subcategory: Subcategory?,
+    onSelect: (Category, Subcategory?) -> Unit,
+    options: List<Category> = Category.entries,
+) {
+    Column {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            options.forEach { option ->
+                FilterChip(
+                    selected = category == option,
+                    onClick = { if (option != category) onSelect(option, null) },
+                    label = { Text(option.label) },
+                    leadingIcon = { ColorDot(option.color) },
+                )
+            }
+        }
+        val subcategories = category?.subcategories.orEmpty()
+        if (category != null && subcategories.isNotEmpty()) {
+            Text(
+                "${category.label}, more precisely (optional)",
+                Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                subcategories.forEach { option ->
+                    FilterChip(
+                        selected = subcategory == option,
+                        onClick = { onSelect(category, option.takeIf { it != subcategory }) },
+                        label = { Text(option.label) },
+                        leadingIcon = { ColorDot(option.color) },
+                    )
+                }
+            }
         }
     }
 }
@@ -92,6 +128,9 @@ fun PermissionsPanel(permissions: PermissionState, onChanged: () -> Unit) {
             context.startActivity(
                 Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")),
             )
+        }
+        PermissionRow("Usage access (unlocks, YouTube and Instagram time)", permissions.usageAccess) {
+            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
         }
     }
 }

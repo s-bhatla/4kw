@@ -6,10 +6,10 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-enum class PlaceKind(val label: String, val defaultCategory: Category?) {
+enum class PlaceKind(val label: String, val defaultSubcategory: Subcategory?) {
     HOME("Home", null),
-    GYM("Gym", Category.EXERCISE),
-    FRIENDS("Friends' place", Category.SOCIAL),
+    GYM("Gym", Subcategory.GYM),
+    FRIENDS("Friends' place", Subcategory.FRIENDS),
     OTHER("Other", null),
 }
 
@@ -21,6 +21,7 @@ data class KnownPlace(
     val radiusM: Int,
     val kind: PlaceKind,
     val category: Category,
+    val subcategory: Subcategory? = null,
 )
 
 data class Fix(val at: Long, val lat: Double, val lon: Double, val accuracyM: Float)
@@ -33,7 +34,14 @@ data class LocationSlot(val interval: Interval, val kind: SlotKind, val place: K
         get() = when (kind) {
             SlotKind.PLACE -> place!!.category
             SlotKind.OUT -> Category.SOCIAL
-            SlotKind.FAR -> Category.TRAVEL
+            SlotKind.FAR -> Category.VACATION
+        }
+
+    val subcategory: Subcategory?
+        get() = when (kind) {
+            SlotKind.PLACE -> place!!.subcategory
+            SlotKind.OUT -> Subcategory.GOING_OUT
+            SlotKind.FAR -> null
         }
 
     val label: String

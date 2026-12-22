@@ -19,8 +19,9 @@ One person, the owner: the app is personal and sideloaded onto his vivo phone (A
 Named after Oliver Burkeman's *Four Thousand Weeks*. It is not a screen-time or productivity tracker. It shows how a finite life is being spent, across every kind of time (sleep, going out, the gym, travel, chores, rest), not just how much time went to apps.
 
 ## Operating Context
-- The prompt fires on unlock after an idle gap of 30+ minutes that nothing explains. The reply is a category chip plus an optional note.
+- The prompt fires on unlock after an idle gap of 30+ minutes that nothing explains. The reply is a category chip, optionally narrowed to a subcategory, plus an optional note.
 - Sleep is assumed from overnight idle time. Time at saved places, out of home, or far from home (vacation) becomes its own slot and never prompts.
+- With Usage access granted, Android's usage record supplies exact unlock times (including history the unlock broadcast missed) and which app was in front; phone time in YouTube or Instagram is filed under Screen time with that subcategory automatically.
 - Reporting days run 04:00 to 04:00.
 
 ## Capabilities and Constraints
@@ -28,7 +29,7 @@ Named after Oliver Burkeman's *Four Thousand Weeks*. It is not a screen-time or 
 - Everything is local: no server, no network API.
 - Phone usage has its own lane alongside "life". Primary accounting never double counts time.
 - "Unknown" (observed but unexplained) and "not collected" (before tracking began, or the future) are different states, and the UI keeps them visibly apart.
-- Category set: Work/Study, Exercise, Going out/Friends, Vacation/Travel, Chores, Meals, Relaxing, Hobby, Commute, Sleep, On phone, Other.
+- Category set, with subcategories: Work (Working, Office, Commute), Social (Going out, Friends, Family), Health (Gym, Walk, Running, Exercise), Vacation, Errands (Paperwork, Groceries, Shopping, Chores), Learning, Hobbies, Meals, Relaxing, Sleep, Screen time (YouTube, Instagram, both filled in from app usage; other observed phone use also counts here), Other.
 
 ## Brand Commitments
 - Visual direction, chosen deliberately: the Material 3 category standard, executed at the craft level of Google Digital Wellbeing and Google Calendar.

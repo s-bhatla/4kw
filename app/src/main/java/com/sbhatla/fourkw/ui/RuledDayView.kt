@@ -232,7 +232,7 @@ private fun DrawScope.drawDay(
         when (slice.kind) {
             SliceKind.LIFE -> {
                 val cap = 1.5.dp.toPx()
-                drawLine(slice.category!!.color, Offset(x0 + cap, cy), Offset(x1 - cap, cy), 3.dp.toPx(), StrokeCap.Round)
+                drawLine(slice.block!!.color, Offset(x0 + cap, cy), Offset(x1 - cap, cy), 3.dp.toPx(), StrokeCap.Round)
             }
             SliceKind.UNKNOWN, SliceKind.PENDING -> {
                 val dashes = if (slice.kind == SliceKind.PENDING) pendingDashes else unknownDashes
@@ -247,7 +247,7 @@ private fun DrawScope.drawDay(
         }
         if (slice.phoneMs > 0) {
             val h = (rowPx * slice.phoneMs / RuledDay.SLICE_MS).coerceIn(3.dp.toPx(), rowPx)
-            drawRect(Category.PHONE.color, Offset(phoneLeft, cy - h / 2), Size(PhoneWidth.toPx(), h))
+            drawRect(Category.SCREEN.color, Offset(phoneLeft, cy - h / 2), Size(PhoneWidth.toPx(), h))
         }
     }
 
@@ -325,7 +325,7 @@ private fun LinesKey() {
     ) {
         Text("Line = 15 min · dash = 1 min", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = Ink.Text3)
         Text("Phone in use", style = MaterialTheme.typography.labelSmall, color = Ink.Text3, modifier = Modifier.padding(end = 6.dp))
-        Box(Modifier.width(PhoneWidth).height(10.dp).background(Category.PHONE.color))
+        Box(Modifier.width(PhoneWidth).height(10.dp).background(Category.SCREEN.color))
     }
 }
 
@@ -337,6 +337,7 @@ private fun RunDetail(head: Slice, onEdit: (EditTarget) -> Unit, onClose: () -> 
         BlockSource.MANUAL -> "Entered by you"
         BlockSource.SLEEP -> "Assumed from overnight idle time"
         BlockSource.LOCATION -> "From location"
+        BlockSource.APP -> "From app usage"
         BlockSource.PHONE -> "Phone was unlocked"
         null -> "Nothing observed explains this time"
     }
@@ -350,7 +351,7 @@ private fun RunDetail(head: Slice, onEdit: (EditTarget) -> Unit, onClose: () -> 
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                listOfNotNull(block?.label, block?.category?.label?.takeIf { it != block.label }).joinToString(" · ").ifEmpty { "Unknown" },
+                block?.let { listOf(it.label, it.subcategory?.label, it.category.label).filterNotNull().distinct().joinToString(" · ") } ?: "Unknown",
                 Modifier.weight(1f),
                 style = MaterialTheme.typography.titleSmall,
                 color = Ink.Text,
