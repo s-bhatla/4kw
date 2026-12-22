@@ -29,18 +29,22 @@ data class Slice(
 object RuledDay {
     const val SLICE_MS: Long = 15 * MINUTE
 
-    /** Slices from the first observed slice to now (today) or the end of the day. */
-    fun slices(day: DayView): List<Slice> {
-        if (day.observedUntil <= day.observedFrom) return emptyList()
+    /** Waking hours, or everything observed when [wholeDay]. */
+    fun shown(day: DayView, wholeDay: Boolean): Interval =
+        if (wholeDay) Interval(day.observedFrom, day.observedUntil) else day.waking
+
+    /** Slices covering [shown] (within the observed part of the day); the first and last may be partial. */
+    fun slices(day: DayView, shown: Interval): List<Slice> {
+        if (shown.end <= shown.start) return emptyList()
         val origin = day.window.start
-        val first = ((day.observedFrom - origin) / SLICE_MS).toInt()
-        val last = ((day.observedUntil - 1 - origin) / SLICE_MS).toInt()
+        val first = ((shown.start - origin) / SLICE_MS).toInt()
+        val last = ((shown.end - 1 - origin) / SLICE_MS).toInt()
 
         data class Raw(val interval: Interval, val kind: SliceKind, val block: Block?, val gap: GapInfo?, val phoneMs: Long)
 
         val raws = (first..last).map { i ->
-            // The first line starts when observation did, not at its quarter-hour boundary.
-            val slice = Interval(maxOf(origin + i * SLICE_MS, day.observedFrom), minOf(origin + (i + 1) * SLICE_MS, day.observedUntil))
+            // The first line starts when the shown part does, not at its quarter-hour boundary.
+            val slice = Interval(maxOf(origin + i * SLICE_MS, shown.start), minOf(origin + (i + 1) * SLICE_MS, shown.end))
             val gap = day.pendingGaps.maxByOrNull { it.interval.intersect(slice)?.durationMs ?: 0 }
                 ?.takeIf { (it.interval.intersect(slice)?.durationMs ?: 0) * 2 >= slice.durationMs }
             val block = day.life.maxByOrNull { it.interval.intersect(slice)?.durationMs ?: 0 }
@@ -68,8 +72,7 @@ object RuledDay {
             val head = raws[members.first()]
             val tail = raws[members.last()]
             when (head.kind) {
-                // Life blocks are already clipped to the observed window.
-                SliceKind.LIFE -> Interval(head.block!!.interval.start, tail.block!!.interval.end)
+                SliceKind.LIFE -> Interval(maxOf(head.block!!.interval.start, shown.start), minOf(tail.block!!.interval.end, shown.end))
                 SliceKind.PENDING -> head.gap!!.interval
                 SliceKind.UNKNOWN -> Interval(head.interval.start, tail.interval.end)
             }

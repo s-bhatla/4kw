@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Granted by the person under Settings > Usage access, not at runtime. -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
@@ -45,6 +47,10 @@
 
         <receiver
             android:name=".tracking.LocationReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".update.InstallReceiver"
             android:exported="false" />
 
         <receiver

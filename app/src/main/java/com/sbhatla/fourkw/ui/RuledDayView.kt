@@ -7,22 +7,29 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimeInput
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -52,7 +60,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.sbhatla.fourkw.domain.BlockSource
-import com.sbhatla.fourkw.domain.Category
+import com.sbhatla.fourkw.domain.Builtin
 import com.sbhatla.fourkw.domain.DayView
 import com.sbhatla.fourkw.domain.GapInfo
 import com.sbhatla.fourkw.domain.RuledDay
@@ -68,7 +76,7 @@ private val RulerWidth = 28.dp
 private val LabelWidth = 136.dp
 private val PhoneWidth = 4.dp
 private val ColumnGap = 8.dp
-private val KeyHeight = 26.dp
+private val KeyHeight = 40.dp
 
 /** Minutes per line: unknown and pending lines are drawn as exactly this many short dashes, one per minute. */
 private const val MINUTES_PER_LINE = 15
@@ -91,10 +99,30 @@ private class Run(val first: Int, val last: Int, val head: Slice)
  * Only runs (not individual 15-minute lines) get a touch target and a screen-reader label.
  */
 @Composable
-internal fun RuledDayView(day: DayView, onAnswer: (GapInfo) -> Unit, onEdit: (EditTarget) -> Unit, modifier: Modifier = Modifier) {
-    val slices = remember(day) { RuledDay.slices(day) }
-    if (slices.isEmpty()) return
+internal fun RuledDayView(
+    day: DayView,
+    /** Show everything observed instead of only the waking hours. */
+    wholeDay: Boolean,
+    phoneColor: Color,
+    onAnswer: (GapInfo) -> Unit,
+    onEdit: (EditTarget) -> Unit,
+    /** Null goes back to the first unlock. */
+    onSetWake: (Long?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val slices = remember(day, wholeDay) { RuledDay.slices(day, RuledDay.shown(day, wholeDay)) }
     val zone = remember { ZoneId.systemDefault() }
+    var editingWake by remember(day.date) { mutableStateOf(false) }
+    if (editingWake) {
+        WakeDialog(day, zone, onDismiss = { editingWake = false }, onSet = {
+            onSetWake(it)
+            editingWake = false
+        })
+    }
+    if (slices.isEmpty()) {
+        LinesKey(day, zone, phoneColor, onEditWake = { editingWake = true })
+        return
+    }
     val runs = remember(slices) {
         val out = ArrayList<Run>()
         var start = 0
@@ -142,7 +170,7 @@ internal fun RuledDayView(day: DayView, onAnswer: (GapInfo) -> Unit, onEdit: (Ed
                 val nowRows = (day.observedUntil - day.window.start - firstIndex * RuledDay.SLICE_MS).toFloat() / RuledDay.SLICE_MS
                 KeyHeight.toPx() + nowRows * rowPx - scroll.viewportSize * 0.7f
             } else {
-                val firstAwake = slices.indexOfFirst { it.category != Category.SLEEP }.coerceAtLeast(0)
+                val firstAwake = slices.indexOfFirst { it.category?.id != Builtin.SLEEP }.coerceAtLeast(0)
                 KeyHeight.toPx() + (firstAwake - 2) * rowPx
             }
             scroll.scrollTo(target.toInt().coerceIn(0, max))
@@ -152,9 +180,9 @@ internal fun RuledDayView(day: DayView, onAnswer: (GapInfo) -> Unit, onEdit: (Ed
     Box(modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().verticalScroll(scroll)) {
             Box(Modifier.fillMaxWidth().height(KeyHeight + RowHeight * rowCount + BottomRoom)) {
-                LinesKey()
+                LinesKey(day, zone, phoneColor, onEditWake = { editingWake = true })
                 Canvas(Modifier.fillMaxSize().graphicsLayer()) {
-                    drawDay(day, slices, runs, labels, hourLabels, nowLabel, minuteOfRow, firstIndex, selected)
+                    drawDay(day, slices, runs, labels, hourLabels, nowLabel, minuteOfRow, firstIndex, selected, phoneColor)
                 }
                 runs.forEachIndexed { i, run ->
                     val description = descriptions[i]
@@ -187,6 +215,7 @@ private fun DrawScope.drawDay(
     minuteOfRow: IntArray,
     firstIndex: Int,
     selected: Run?,
+    phoneColor: Color,
 ) {
     val rowPx = RowHeight.toPx()
     val top = KeyHeight.toPx()
@@ -247,7 +276,7 @@ private fun DrawScope.drawDay(
         }
         if (slice.phoneMs > 0) {
             val h = (rowPx * slice.phoneMs / RuledDay.SLICE_MS).coerceIn(3.dp.toPx(), rowPx)
-            drawRect(Category.SCREEN.color, Offset(phoneLeft, cy - h / 2), Size(PhoneWidth.toPx(), h))
+            drawRect(phoneColor, Offset(phoneLeft, cy - h / 2), Size(PhoneWidth.toPx(), h))
         }
     }
 
@@ -316,17 +345,71 @@ private fun runDescription(run: Run, slices: List<Slice>, zone: ZoneId): String 
     return "$what, ${Format.range(head.run, zone)}$phone"
 }
 
-/** How to read the lines: what one line is, and what the edge mark means. */
+/** When the day began (tap to correct it), how to read the lines, and what the edge mark means. */
 @Composable
-private fun LinesKey() {
+private fun LinesKey(day: DayView, zone: ZoneId, phoneColor: Color, onEditWake: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().height(KeyHeight).padding(start = Gutter + RulerWidth + ColumnGap, end = Gutter, bottom = 8.dp),
+        Modifier.fillMaxWidth().height(KeyHeight).padding(start = Gutter + RulerWidth + ColumnGap - 8.dp, end = Gutter),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Line = 15 min · dash = 1 min", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = Ink.Text3)
-        Text("Phone in use", style = MaterialTheme.typography.labelSmall, color = Ink.Text3, modifier = Modifier.padding(end = 6.dp))
-        Box(Modifier.width(PhoneWidth).height(10.dp).background(Category.SCREEN.color))
+        val wake = Format.time(day.waking.start, zone)
+        Row(
+            Modifier
+                .fillMaxHeight()
+                .clickable(role = Role.Button, onClickLabel = "Change when the day began", onClick = onEditWake)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Woke ", style = MaterialTheme.typography.labelSmall, color = Ink.Text2)
+            Text(wake, style = Mono.Small, color = if (day.wakeEdited) Ink.Text else Ink.Text2)
+            Icon(Icons.Filled.Edit, contentDescription = null, tint = Ink.Text3, modifier = Modifier.padding(start = 4.dp).size(12.dp))
+        }
+        Text(
+            "Line = 15 min · dash = 1 min",
+            Modifier.weight(1f).padding(start = 4.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = Ink.Text3,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text("Phone", style = MaterialTheme.typography.labelSmall, color = Ink.Text3, modifier = Modifier.padding(end = 6.dp))
+        Box(Modifier.width(PhoneWidth).height(10.dp).background(phoneColor))
     }
+}
+
+/** Corrects when the day began; the time is read inside this reporting day (after midnight counts as the next morning). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WakeDialog(day: DayView, zone: ZoneId, onDismiss: () -> Unit, onSet: (Long?) -> Unit) {
+    val current = Instant.ofEpochMilli(day.waking.start).atZone(zone)
+    val state = rememberTimePickerState(current.hour, current.minute, is24Hour = Format.hour24)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Ink.Surface2,
+        title = { Text("When did you wake up?") },
+        text = {
+            Column {
+                TimeInput(state)
+                Text(
+                    "First unlock: ${Format.time(day.detectedWake, zone)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Ink.Text2,
+                )
+                if (day.wakeEdited) {
+                    TextButton(onClick = { onSet(null) }, modifier = Modifier.padding(top = 4.dp)) { Text("Use the first unlock") }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val dayStart = Instant.ofEpochMilli(day.window.start).atZone(zone)
+                var picked = dayStart.toLocalDate().atTime(state.hour, state.minute).atZone(zone)
+                if (picked.isBefore(dayStart)) picked = picked.plusDays(1)
+                onSet(picked.toInstant().toEpochMilli())
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** What a run is and where it came from, pinned above the bottom of the day so nothing below moves. */

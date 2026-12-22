@@ -36,6 +36,32 @@ data class AppSessionEntity(
     val endAt: Long,
 )
 
+/** A category; built-ins are inserted on every database open if missing, so they can be recoloured but never lost. */
+@Entity(tableName = "categories")
+data class CategoryEntity(
+    @PrimaryKey val id: String,
+    val label: String,
+    val argb: Long,
+    val position: Int,
+)
+
+/** A subcategory; a null [argb] means "a shade of the category colour". */
+@Entity(tableName = "subcategories", indices = [Index("categoryId")])
+data class SubcategoryEntity(
+    @PrimaryKey val id: String,
+    val categoryId: String,
+    val label: String,
+    val argb: Long?,
+    val position: Int,
+)
+
+/** The owner's correction of when a day began; [date] is the reporting day, ISO yyyy-MM-dd. */
+@Entity(tableName = "wake_times")
+data class WakeTimeEntity(
+    @PrimaryKey val date: String,
+    val at: Long,
+)
+
 @Entity(tableName = "places")
 data class PlaceEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,

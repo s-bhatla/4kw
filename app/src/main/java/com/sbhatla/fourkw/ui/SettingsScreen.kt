@@ -1,19 +1,27 @@
 package com.sbhatla.fourkw.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -25,6 +33,11 @@ private const val DAY_MINUTES = 24 * 60
 fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
     val config by viewModel.config.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
+    var showCategories by rememberSaveable { mutableStateOf(false) }
+    if (showCategories) {
+        CategoriesScreen(viewModel, onBack = { showCategories = false }, modifier = modifier)
+        return
+    }
 
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -35,6 +48,35 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             Switch(checked = config.trackingEnabled, onCheckedChange = viewModel::setTracking)
         }
         PermissionsPanel(permissions, onChanged = viewModel::refreshPermissions)
+        HorizontalDivider()
+
+        Section("Timeline") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Show the whole day", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Off: each day starts when you woke up and ends when you went to sleep. Sleep is still recorded.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = config.showWholeDay, onCheckedChange = { on -> viewModel.updateConfig { it.copy(showWholeDay = on) } })
+            }
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = { showCategories = true }),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Categories and colours", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Add categories and subcategories, rename them, change colours",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Ink.Text3)
+            }
+        }
         HorizontalDivider()
 
         Section("Sleep") {
@@ -90,6 +132,11 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                 onMinus = { viewModel.updateConfig { it.copy(dayStartHour = (it.dayStartHour + 23) % 24) } },
                 onPlus = { viewModel.updateConfig { it.copy(dayStartHour = (it.dayStartHour + 1) % 24) } },
             )
+        }
+        HorizontalDivider()
+
+        Section("Updates") {
+            UpdateSection()
         }
     }
 }

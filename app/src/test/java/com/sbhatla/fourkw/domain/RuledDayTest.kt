@@ -22,24 +22,39 @@ class RuledDayTest {
     private fun day(now: Long, life: List<Block>, phone: List<Interval> = emptyList(), gaps: List<GapInfo> = emptyList()): DayView {
         val window = ReportingDay.bounds(date, zone, 4)
         val until = now.coerceAtMost(window.end)
-        return DayView(date, window, window.start, until, life, phone, gaps, emptyList(), 0)
+        return view(window, window.start, until, life, phone, gaps)
     }
+
+    private fun view(
+        window: Interval,
+        from: Long,
+        until: Long,
+        life: List<Block> = emptyList(),
+        phone: List<Interval> = emptyList(),
+        gaps: List<GapInfo> = emptyList(),
+    ) = DayView(
+        date = date, window = window, observedFrom = from, observedUntil = until, waking = Interval(from, until),
+        detectedWake = from, wakeEdited = false, life = life, phoneSessions = phone, pendingGaps = gaps,
+        totals = emptyList(), unknownMs = 0, wakingTotals = emptyList(), wakingUnknownMs = 0,
+    )
+
+    private fun slicesOf(view: DayView) = RuledDay.slices(view, RuledDay.shown(view, wholeDay = true))
 
     @Test
     fun `each line takes the category that holds most of its quarter hour, and labels carry exact times`() {
         val view = day(
             now = at(19),
             life = listOf(
-                block(at(4), at(17, 35), Category.WORK),
-                block(at(17, 35), at(18, 50), Category.HEALTH, "Gym", BlockSource.LOCATION),
-                block(at(18, 50), at(19), Category.MEALS),
+                block(at(4), at(17, 35), Cat.WORK),
+                block(at(17, 35), at(18, 50), Cat.HEALTH, "Gym", BlockSource.LOCATION),
+                block(at(18, 50), at(19), Cat.MEALS),
             ),
         )
-        val slices = RuledDay.slices(view)
+        val slices = slicesOf(view)
         assertEquals(60, slices.size)
         // 17:30–17:45 is 5 min work, 10 min gym: gym wins the line.
         val line1730 = slices.first { it.interval.start == at(17, 30) }
-        assertEquals(Category.HEALTH, line1730.category)
+        assertEquals(Cat.HEALTH, line1730.category)
         assertTrue(line1730.runStart)
         // The run's label shows the block's real start, not the rounded line.
         assertEquals(Interval(at(17, 35), at(18, 50)), line1730.run)
@@ -52,10 +67,10 @@ class RuledDayTest {
     fun `a pending question outranks what is underneath and unexplained time is unknown`() {
         val view = day(
             now = at(20),
-            life = listOf(block(at(4), at(18), Category.WORK)),
+            life = listOf(block(at(4), at(18), Cat.WORK)),
             gaps = listOf(GapInfo(7, Interval(at(18, 45), at(19, 30)))),
         )
-        val slices = RuledDay.slices(view)
+        val slices = slicesOf(view)
         assertEquals(SliceKind.UNKNOWN, slices.first { it.interval.start == at(18) }.kind)
         val pending = slices.filter { it.kind == SliceKind.PENDING }
         assertEquals(listOf(at(18, 45), at(19), at(19, 15)), pending.map { it.interval.start })
@@ -67,10 +82,10 @@ class RuledDayTest {
     fun `today ends at now with a partial line and an ongoing run`() {
         val view = day(
             now = at(21, 40),
-            life = listOf(block(at(4), at(19, 30), Category.WORK), block(at(19, 30), at(21, 40), Category.SOCIAL, source = BlockSource.LOCATION)),
+            life = listOf(block(at(4), at(19, 30), Cat.WORK), block(at(19, 30), at(21, 40), Cat.SOCIAL, source = BlockSource.LOCATION)),
             phone = listOf(Interval(at(21), at(21, 10))),
         )
-        val slices = RuledDay.slices(view)
+        val slices = slicesOf(view)
         val last = slices.last()
         assertEquals(Interval(at(21, 30), at(21, 40)), last.interval)
         assertTrue(last.ongoing)
@@ -81,8 +96,8 @@ class RuledDayTest {
     @Test
     fun `the first line starts when tracking did, so filling it never claims unobserved time`() {
         val window = ReportingDay.bounds(date, zone, 4)
-        val view = DayView(date, window, at(16, 1), at(16, 49), emptyList(), emptyList(), emptyList(), emptyList(), 48 * MINUTE)
-        val slices = RuledDay.slices(view)
+        val view = view(window, at(16, 1), at(16, 49))
+        val slices = slicesOf(view)
         assertEquals(Interval(at(16, 1), at(16, 15)), slices.first().interval)
         assertEquals(Interval(at(16, 1), at(16, 49)), slices.first().run)
     }
@@ -92,14 +107,14 @@ class RuledDayTest {
         val view = day(
             now = at(4, day = 21),
             life = listOf(
-                block(at(4), at(7, 30), Category.SLEEP, source = BlockSource.SLEEP),
-                block(at(7, 30), at(12), Category.WORK),
-                block(at(13), at(23), Category.SOCIAL),
-                block(at(23), at(4, day = 21), Category.SLEEP, source = BlockSource.SLEEP),
+                block(at(4), at(7, 30), Cat.SLEEP, source = BlockSource.SLEEP),
+                block(at(7, 30), at(12), Cat.WORK),
+                block(at(13), at(23), Cat.SOCIAL),
+                block(at(23), at(4, day = 21), Cat.SLEEP, source = BlockSource.SLEEP),
             ),
         )
         assertEquals(
-            listOf(Band(Category.WORK, 270 * MINUTE), Band(null, 60 * MINUTE), Band(Category.SOCIAL, 600 * MINUTE)),
+            listOf(Band(Cat.WORK, 270 * MINUTE), Band(null, 60 * MINUTE), Band(Cat.SOCIAL, 600 * MINUTE)),
             view.wakingBands,
         )
     }

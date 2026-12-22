@@ -15,4 +15,6 @@ data class Config(
     /** Location fixes must span at least this long before a place/out/away slot counts. */
     val placeMinDwellMinutes: Int = 10,
     val trackingEnabled: Boolean = false,
+    /** The timeline shows the whole reporting day instead of only the waking hours. */
+    val showWholeDay: Boolean = false,
 )

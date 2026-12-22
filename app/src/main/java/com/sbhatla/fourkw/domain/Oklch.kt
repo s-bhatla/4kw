@@ -27,6 +27,15 @@ data class Oklch(val l: Double, val c: Double, val h: Double) {
     }
 
     companion object {
+        /** Euclidean distance in OKLab; about 0.02 is a just-noticeable difference. */
+        fun distance(x: Long, y: Long): Double {
+            val p = fromArgb(x)
+            val q = fromArgb(y)
+            val da = p.c * cos(Math.toRadians(p.h)) - q.c * cos(Math.toRadians(q.h))
+            val db = p.c * sin(Math.toRadians(p.h)) - q.c * sin(Math.toRadians(q.h))
+            return hypot(p.l - q.l, hypot(da, db))
+        }
+
         fun fromArgb(argb: Long): Oklch {
             val r = decode(((argb shr 16) and 0xFF) / 255.0)
             val g = decode(((argb shr 8) and 0xFF) / 255.0)

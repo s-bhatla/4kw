@@ -1,36 +1,28 @@
 package com.sbhatla.fourkw.domain
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 class PaletteTest {
-    /** Euclidean distance in OKLab; about 0.02 is a just-noticeable difference. */
-    private fun distance(x: Long, y: Long): Double {
-        val p = Oklch.fromArgb(x)
-        val q = Oklch.fromArgb(y)
-        val da = p.c * cos(Math.toRadians(p.h)) - q.c * cos(Math.toRadians(q.h))
-        val db = p.c * sin(Math.toRadians(p.h)) - q.c * sin(Math.toRadians(q.h))
-        return sqrt((p.l - q.l) * (p.l - q.l) + da * da + db * db)
-    }
+    private val catalog = Catalog.DEFAULT
+    private val subcategories = catalog.categories.flatMap(catalog::subcategoriesOf)
 
-    private data class Swatch(val name: String, val category: Category, val argb: Long)
+    private data class Swatch(val name: String, val argb: Long)
 
-    private val swatches = Category.entries.map { Swatch(it.label, it, it.argb) } +
-        Subcategory.entries.map { Swatch("${it.category.label}/${it.label}", it.category, it.argb) }
+    private val swatches = catalog.categories.map { Swatch(it.label, it.argb) } +
+        subcategories.map { Swatch("${it.category.label}/${it.label}", it.argb) }
 
     @Test
     fun `colours survive the trip through OKLCH`() {
-        Category.entries.forEach { assertEquals(it.label, it.argb, Oklch.fromArgb(it.argb).toArgb()) }
+        catalog.categories.forEach { assertEquals(it.label, it.argb, Oklch.fromArgb(it.argb).toArgb()) }
     }
 
     @Test
-    fun `each subcategory is a shade of its own category's hue`() {
-        Subcategory.entries.forEach { sub ->
+    fun `each default subcategory is a shade of its own category's hue`() {
+        subcategories.forEach { sub ->
             val base = Oklch.fromArgb(sub.category.argb)
             val shade = Oklch.fromArgb(sub.argb)
             val hueDrift = abs((shade.h - base.h + 540) % 360 - 180)
@@ -40,18 +32,42 @@ class PaletteTest {
     }
 
     @Test
-    fun `every category and subcategory colour can be told apart`() {
+    fun `every default category and subcategory colour can be told apart`() {
         swatches.forEachIndexed { i, a ->
             swatches.drop(i + 1).forEach { b ->
-                val d = distance(a.argb, b.argb)
-                assertTrue("${a.name} and ${b.name} are too close (${"%.3f".format(d)})", d >= 0.05)
+                val d = Oklch.distance(a.argb, b.argb)
+                assertTrue("${a.name} and ${b.name} are too close (${"%.3f".format(d)})", d >= Palette.MIN_DISTANCE)
             }
         }
     }
 
     @Test
-    fun `subcategory ids are unique, since they are stored without their category`() {
-        assertEquals(Subcategory.entries.size, Subcategory.entries.map { it.id }.toSet().size)
-        Subcategory.entries.forEach { assertEquals(it, Subcategory.fromId(it.id)) }
+    fun `the suggested colour for something new keeps clear of every colour in use`() {
+        val suggestion = Palette.freest(swatches.map { it.argb })
+        swatches.forEach { assertTrue(it.name, Oklch.distance(suggestion, it.argb) >= Palette.MIN_DISTANCE) }
+    }
+
+    @Test
+    fun `an owner's colour replaces the shade, and new subcategories take the next shade`() {
+        val custom = Catalog(
+            Builtin.CATEGORIES + CategoryRow("c-1", "Reading", 0xFF55AA66, 12),
+            Builtin.SUBCATEGORIES +
+                SubcategoryRow("c-2", Builtin.HEALTH, "Yoga", 0xFF123456, 4) +
+                SubcategoryRow("c-3", Builtin.HEALTH, "Swim", null, 5) +
+                SubcategoryRow("c-4", "c-1", "Novels", null, 0),
+        )
+        val health = custom.category(Builtin.HEALTH)
+        assertEquals(listOf("Gym", "Walk", "Running", "Exercise", "Yoga", "Swim"), custom.subcategoriesOf(health).map { it.label })
+        assertEquals(0xFF123456, custom.subcategory("c-2")!!.argb)
+        assertEquals(Shades.of(health.argb, 5), custom.subcategory("c-3")!!.argb)
+        assertNull(custom.subcategory("c-3")!!.customArgb)
+        assertEquals(Shades.of(0xFF55AA66, 0), custom.subcategory("c-4")!!.argb)
+        assertEquals("Reading", custom.categories.last().label)
+    }
+
+    @Test
+    fun `an id nothing knows reads as Other, and subcategory ids are unique`() {
+        assertEquals(Builtin.OTHER, catalog.category("gone").id)
+        assertEquals(subcategories.size, subcategories.map { it.id }.toSet().size)
     }
 }

@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.sbhatla.fourkw.domain.Block
+import com.sbhatla.fourkw.domain.Catalog
 import com.sbhatla.fourkw.domain.Category
 import com.sbhatla.fourkw.domain.Subcategory
 
@@ -54,10 +55,11 @@ fun ColorDot(color: Color, size: Int = 10) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CategoryPicker(
+    catalog: Catalog,
     category: Category?,
     subcategory: Subcategory?,
     onSelect: (Category, Subcategory?) -> Unit,
-    options: List<Category> = Category.entries,
+    options: List<Category> = catalog.categories,
 ) {
     Column {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -70,7 +72,7 @@ fun CategoryPicker(
                 )
             }
         }
-        val subcategories = category?.subcategories.orEmpty()
+        val subcategories = category?.let(catalog::subcategoriesOf).orEmpty()
         if (category != null && subcategories.isNotEmpty()) {
             Text(
                 "${category.label}, more precisely (optional)",

@@ -14,7 +14,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.sbhatla.fourkw.R
-import com.sbhatla.fourkw.domain.Category
 
 /** Black-grey ground; colour belongs to categories, red to unaccounted time. */
 object Ink {
@@ -29,7 +28,8 @@ object Ink {
     /** Quietest text that still clears 4.5:1 on the ground and on Surface1. */
     val Text3 = Color(0xFF7E818A)
     val Red = Color(0xFFE5483D)
-    val Unknown = Color(Category.UNKNOWN_ARGB)
+    /** Observed but unexplained time: drawn as minute dashes, never filled. */
+    val Unknown = Color(0xFF4A4C53)
 }
 
 private val colors = darkColorScheme(

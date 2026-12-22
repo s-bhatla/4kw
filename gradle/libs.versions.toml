@@ -13,6 +13,8 @@ room = "2.8.5"
 kotlinxSerialization = "1.8.1"
 playServicesLocation = "21.4.0"
 junit = "4.13.2"
+# Real org.json for JVM unit tests; android.jar only ships stubs.
+orgJson = "20240303"
 androidxTestExtJunit = "1.3.0"
 androidxTestRunner = "1.7.0"
 androidxTestCore = "1.7.0"
@@ -34,6 +36,7 @@ androidx-room-testing = { module = "androidx.room:room-testing", version.ref = "
 kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "kotlinxSerialization" }
 play-services-location = { module = "com.google.android.gms:play-services-location", version.ref = "playServicesLocation" }
 junit = { module = "junit:junit", version.ref = "junit" }
+json = { module = "org.json:json", version.ref = "orgJson" }
 androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxTestExtJunit" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
 androidx-test-core = { module = "androidx.test:core", version.ref = "androidxTestCore" }

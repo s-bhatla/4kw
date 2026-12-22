@@ -4,7 +4,8 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.sbhatla.fourkw.domain.Category
+import com.sbhatla.fourkw.domain.Builtin
+import com.sbhatla.fourkw.domain.Shades
 import com.sbhatla.fourkw.domain.Fix
 import com.sbhatla.fourkw.domain.Interval
 import com.sbhatla.fourkw.domain.KnownPlace
@@ -40,14 +41,14 @@ class RepositoryDeviceTest {
     private fun at(hour: Int, minute: Int = 0, dayOffset: Long = 0): Long =
         date.plusDays(dayOffset).atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
 
-    private val home = KnownPlace(0, "Home", 12.9716, 77.5946, 150, PlaceKind.HOME, Category.OTHER)
-    private val gym = KnownPlace(0, "Gym", 12.9816, 77.5946, 100, PlaceKind.GYM, Category.HEALTH, Subcategory.GYM)
+    private val home = KnownPlace(0, "Home", 12.9716, 77.5946, 150, PlaceKind.HOME, Cat.OTHER)
+    private val gym = KnownPlace(0, "Gym", 12.9816, 77.5946, 100, PlaceKind.GYM, Cat.HEALTH, Sub.GYM)
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         context.deleteSharedPreferences(PREFS)
-        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).addCallback(AppDatabase.SeedBuiltins).build()
         repository = Repository(db, Settings(context, PREFS))
     }
 
@@ -120,8 +121,8 @@ class RepositoryDeviceTest {
         assertEquals(listOf(Interval(at(18, 20), at(19, 30))), idle(at(16, 55), at(19, 30)))
 
         val day = repository.observeDay(date).first()
-        val gymBlock = day.life.single { it.category == Category.HEALTH }
-        assertEquals(Subcategory.GYM, gymBlock.subcategory)
+        val gymBlock = day.life.single { it.category == Cat.HEALTH }
+        assertEquals(Sub.GYM, gymBlock.subcategory)
         assertEquals("Gym", gymBlock.label)
         assertEquals(Interval(at(17), at(18, 20)), gymBlock.interval)
     }
@@ -133,11 +134,11 @@ class RepositoryDeviceTest {
         idle(at(14), at(16))
         val gap = repository.observePendingGaps().first().single()
 
-        repository.fillGap(gap.id, Category.ERRANDS, Subcategory.GROCERIES, "big shop")
+        repository.fillGap(gap.id, Cat.ERRANDS, Sub.GROCERIES, "big shop")
         assertEquals(0, repository.pendingGapCount())
-        val filled = repository.observeDay(date).first().life.single { it.category == Category.ERRANDS }
+        val filled = repository.observeDay(date).first().life.single { it.category == Cat.ERRANDS }
         assertEquals(Interval(at(14), at(16)), filled.interval)
-        assertEquals(Subcategory.GROCERIES, filled.subcategory)
+        assertEquals(Sub.GROCERIES, filled.subcategory)
         assertEquals("big shop", filled.label)
 
         repository.deleteActivity(filled.activityId!!)
@@ -149,10 +150,10 @@ class RepositoryDeviceTest {
         repository.recordPhoneEvent(PhoneEventType.TRACKING_STARTED, at(13))
         repository.recordPhoneEvent(PhoneEventType.UNLOCK, at(13, 1))
         idle(at(14), at(16))
-        repository.fillGap(repository.observePendingGaps().first().single().id, Category.HOBBY, null, null)
+        repository.fillGap(repository.observePendingGaps().first().single().id, Cat.HOBBY, null, null)
 
         val summary = repository.observeCalendar().first().days.getValue(date)
-        assertEquals(2 * 60 * 60_000L, summary.segments.single { it.first == Category.HOBBY }.second)
+        assertEquals(2 * 60 * 60_000L, summary.segments.single { it.first == Cat.HOBBY }.second)
         assertEquals(summary.dayMs, summary.segments.sumOf { it.second } + summary.unknownMs + summary.notCollectedMs)
     }
 
@@ -161,13 +162,13 @@ class RepositoryDeviceTest {
         repository.recordPhoneEvent(PhoneEventType.TRACKING_STARTED, at(13))
         repository.recordPhoneEvent(PhoneEventType.UNLOCK, at(13, 1))
         idle(at(14), at(16))
-        repository.fillGap(repository.observePendingGaps().first().single().id, Category.SOCIAL, Subcategory.FRIENDS, null)
+        repository.fillGap(repository.observePendingGaps().first().single().id, Cat.SOCIAL, Sub.FRIENDS, null)
 
         val day = repository.observeDay(date).first()
-        val entry = day.life.single { it.category == Category.SOCIAL }
+        val entry = day.life.single { it.category == Cat.SOCIAL }
         assertEquals("Friends", entry.label)
-        assertEquals(Subcategory.FRIENDS.argb, entry.argb)
-        assertEquals(2 * 60 * 60_000L, day.totals.single { it.first == Category.SOCIAL }.second)
+        assertEquals(Sub.FRIENDS.argb, entry.argb)
+        assertEquals(2 * 60 * 60_000L, day.totals.single { it.first == Cat.SOCIAL }.second)
     }
 
     @Test
@@ -192,13 +193,75 @@ class RepositoryDeviceTest {
 
         val day = repository.observeDay(date).first()
         assertEquals(listOf(Interval(at(13) + 2_000, at(13, 30)), Interval(at(14), at(15))), day.phoneSessions)
-        val app = day.life.single { it.subcategory == Subcategory.YOUTUBE }
+        val app = day.life.single { it.subcategory == Sub.YOUTUBE }
         assertEquals(Interval(at(14, 10), at(14, 50)), app.interval)
         assertEquals("YouTube", app.label)
-        assertEquals(90 * 60_000L - 2_000, day.totals.single { it.first == Category.SCREEN }.second)
+        assertEquals(90 * 60_000L - 2_000, day.totals.single { it.first == Cat.SCREEN }.second)
+    }
+
+    @Test
+    fun addedAndRecolouredCategoriesAreUsedForNewEntries() = runBlocking {
+        repository.addCategory("Reading", 0xFF55AA66)
+        val reading = repository.observeCatalog().first().categories.last()
+        assertEquals("Reading", reading.label)
+        repository.addSubcategory(reading, "Novels", null)
+        repository.addSubcategory(Cat.HEALTH, "Yoga", 0xFF123456)
+        repository.updateCategory(Cat.SOCIAL, "People", 0xFFFF7733)
+
+        val catalog = repository.observeCatalog().first()
+        val novels = catalog.subcategoriesOf(reading).single()
+        assertEquals(Shades.of(0xFF55AA66, 0), novels.argb)
+        assertEquals(0xFF123456, catalog.subcategoriesOf(Cat.HEALTH).last().argb)
+        assertEquals("People", catalog.category(Builtin.SOCIAL).label)
+        assertEquals(0xFFFF7733, catalog.category(Builtin.SOCIAL).argb)
+
+        repository.recordPhoneEvent(PhoneEventType.TRACKING_STARTED, at(13))
+        repository.recordPhoneEvent(PhoneEventType.UNLOCK, at(13, 1))
+        idle(at(14), at(16))
+        repository.fillGap(repository.observePendingGaps().first().single().id, reading, novels, null)
+        val entry = repository.observeDay(date).first().life.single { it.category == reading }
+        assertEquals("Novels", entry.label)
+        assertEquals(novels.argb, entry.argb)
+    }
+
+    @Test
+    fun builtinsComeBackOnOpenWithoutUndoingEdits() = runBlocking<Unit> {
+        // A file-backed database opened twice, as the app does across launches.
+        context.deleteDatabase(SEED_DB)
+        fun open() = Room.databaseBuilder(context, AppDatabase::class.java, SEED_DB).addCallback(AppDatabase.SeedBuiltins).build()
+        open().apply {
+            catalog().updateCategory(Builtin.HEALTH, "Body", 0xFF00AA55)
+            close()
+        }
+        val reopened = open()
+        val categories = reopened.catalog().categories().associateBy { it.id }
+        assertEquals(Builtin.CATEGORIES.size, categories.size)
+        assertEquals("Body", categories.getValue(Builtin.HEALTH).label)
+        assertEquals(Builtin.SUBCATEGORIES.size, reopened.catalog().subcategories().size)
+        reopened.close()
+        context.deleteDatabase(SEED_DB)
+    }
+
+    @Test
+    fun aCorrectedWakeTimeStartsTheDayAndCanBeUndone() = runBlocking {
+        repository.recordPhoneEvent(PhoneEventType.TRACKING_STARTED, at(10))
+        repository.recordPhoneEvent(PhoneEventType.UNLOCK, at(10, 30))
+        repository.recordPhoneEvent(PhoneEventType.SCREEN_OFF, at(11))
+        assertEquals(at(10, 30), repository.observeDay(date).first().waking.start)
+
+        repository.setWake(date, at(9))
+        val corrected = repository.observeDay(date).first()
+        assertEquals(at(10), corrected.waking.start) // nothing before tracking began can be shown
+        assertTrue(corrected.wakeEdited)
+
+        repository.setWake(date, at(10, 15))
+        assertEquals(at(10, 15), repository.observeDay(date).first().waking.start)
+        repository.setWake(date, null)
+        assertEquals(at(10, 30), repository.observeDay(date).first().waking.start)
     }
 
     private companion object {
         const val PREFS = "settings-device-test"
+        const val SEED_DB = "seed-device-test.db"
     }
 }

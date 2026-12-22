@@ -10,6 +10,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.sbhatla.fourkw.domain.Builtin
 import com.sbhatla.fourkw.domain.PhoneEventType
 import kotlinx.coroutines.flow.Flow
 
@@ -46,6 +47,48 @@ interface AppSessionDao {
 
     @Query("SELECT * FROM app_sessions WHERE startAt < :to AND endAt > :from ORDER BY startAt")
     fun observeOverlapping(from: Long, to: Long): Flow<List<AppSessionEntity>>
+}
+
+@Dao
+interface CatalogDao {
+    @Query("SELECT * FROM categories")
+    fun observeCategories(): Flow<List<CategoryEntity>>
+
+    @Query("SELECT * FROM subcategories")
+    fun observeSubcategories(): Flow<List<SubcategoryEntity>>
+
+    @Query("SELECT * FROM categories")
+    suspend fun categories(): List<CategoryEntity>
+
+    @Query("SELECT * FROM subcategories")
+    suspend fun subcategories(): List<SubcategoryEntity>
+
+    @Insert
+    suspend fun insert(category: CategoryEntity)
+
+    @Insert
+    suspend fun insert(subcategory: SubcategoryEntity)
+
+    @Query("UPDATE categories SET label = :label, argb = :argb WHERE id = :id")
+    suspend fun updateCategory(id: String, label: String, argb: Long)
+
+    @Query("UPDATE subcategories SET label = :label, argb = :argb WHERE id = :id")
+    suspend fun updateSubcategory(id: String, label: String, argb: Long?)
+}
+
+@Dao
+interface WakeTimeDao {
+    @Query("SELECT * FROM wake_times WHERE date = :date")
+    fun observe(date: String): Flow<WakeTimeEntity?>
+
+    @Query("SELECT * FROM wake_times")
+    fun observeAll(): Flow<List<WakeTimeEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun set(wake: WakeTimeEntity)
+
+    @Query("DELETE FROM wake_times WHERE date = :date")
+    suspend fun clear(date: String)
 }
 
 @Dao
@@ -125,8 +168,11 @@ interface GapDao {
         ActivityEntity::class,
         GapEntity::class,
         AppSessionEntity::class,
+        CategoryEntity::class,
+        SubcategoryEntity::class,
+        WakeTimeEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -136,10 +182,33 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun activities(): ActivityDao
     abstract fun gaps(): GapDao
     abstract fun appSessions(): AppSessionDao
+    abstract fun catalog(): CatalogDao
+    abstract fun wakeTimes(): WakeTimeDao
 
     companion object {
         fun create(context: Context): AppDatabase =
-            Room.databaseBuilder(context, AppDatabase::class.java, "4kw.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+            Room.databaseBuilder(context, AppDatabase::class.java, "4kw.db")
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addCallback(SeedBuiltins)
+                .build()
+
+        /** Built-in categories the app depends on: added when missing, never overwriting the owner's edits. */
+        val SeedBuiltins = object : Callback() {
+            override fun onOpen(db: SupportSQLiteDatabase) {
+                Builtin.CATEGORIES.forEach {
+                    db.execSQL(
+                        "INSERT OR IGNORE INTO categories (id, label, argb, position) VALUES (?, ?, ?, ?)",
+                        arrayOf<Any>(it.id, it.label, it.argb, it.position),
+                    )
+                }
+                Builtin.SUBCATEGORIES.forEach {
+                    db.execSQL(
+                        "INSERT OR IGNORE INTO subcategories (id, categoryId, label, argb, position) VALUES (?, ?, ?, NULL, ?)",
+                        arrayOf<Any>(it.id, it.categoryId, it.label, it.position),
+                    )
+                }
+            }
+        }
 
         /**
          * Categories gain subcategories. Old categories that became subcategories move under their new
@@ -169,6 +238,22 @@ abstract class AppDatabase : RoomDatabase() {
                 )
                 db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_app_sessions_packageName_startAt` ON `app_sessions` (`packageName`, `startAt`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_app_sessions_startAt` ON `app_sessions` (`startAt`)")
+            }
+        }
+
+        /** Editable categories and subcategories (filled by [SeedBuiltins]) and corrected wake-up times. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `categories` (`id` TEXT NOT NULL, `label` TEXT NOT NULL, `argb` INTEGER NOT NULL, " +
+                        "`position` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `subcategories` (`id` TEXT NOT NULL, `categoryId` TEXT NOT NULL, `label` TEXT NOT NULL, " +
+                        "`argb` INTEGER, `position` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_subcategories_categoryId` ON `subcategories` (`categoryId`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `wake_times` (`date` TEXT NOT NULL, `at` INTEGER NOT NULL, PRIMARY KEY(`date`))")
             }
         }
     }

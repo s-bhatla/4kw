@@ -7,7 +7,7 @@
 android
 
 ## Users
-One person, the owner: the app is personal and sideloaded onto his vivo phone (Android 16), not distributed. He meets it in three situations:
+One person, the owner: the app is personal and installed on his vivo phone (Android 16) from the GitHub releases of `s-bhatla/4kw`; it updates itself from there on request. He meets it in three situations:
 - when a "What were you doing?" notification interrupts him after he unlocks the phone: answer quickly, then get on with his day;
 - in the evening or at night, looking back over the day;
 - now and then, scanning weeks and months in the calendar.
@@ -22,14 +22,14 @@ Named after Oliver Burkeman's *Four Thousand Weeks*. It is not a screen-time or 
 - The prompt fires on unlock after an idle gap of 30+ minutes that nothing explains. The reply is a category chip, optionally narrowed to a subcategory, plus an optional note.
 - Sleep is assumed from overnight idle time. Time at saved places, out of home, or far from home (vacation) becomes its own slot and never prompts.
 - With Usage access granted, Android's usage record supplies exact unlock times (including history the unlock broadcast missed) and which app was in front; phone time in YouTube or Instagram is filed under Screen time with that subcategory automatically.
-- Reporting days run 04:00 to 04:00.
+- Reporting days run 04:00 to 04:00, but the timeline shows the waking hours: from waking up (the end of the night's sleep, else the first unlock; correctable per day) to falling asleep. Sleep is recorded and stays out of view unless "Show the whole day" is on.
 
 ## Capabilities and Constraints
 - Kotlin, Jetpack Compose, Material 3, Room; Android Gradle plugin 8.13, compileSdk 36.
-- Everything is local: no server, no network API.
+- Tracked data stays on the phone: no server, no sync. The only network use is checking GitHub Releases for an update when asked.
 - Phone usage has its own lane alongside "life". Primary accounting never double counts time.
 - "Unknown" (observed but unexplained) and "not collected" (before tracking began, or the future) are different states, and the UI keeps them visibly apart.
-- Category set, with subcategories: Work (Working, Office, Commute), Social (Going out, Friends, Family), Health (Gym, Walk, Running, Exercise), Vacation, Errands (Paperwork, Groceries, Shopping, Chores), Learning, Hobbies, Meals, Relaxing, Sleep, Screen time (YouTube, Instagram, both filled in from app usage; other observed phone use also counts here), Other.
+- Categories and subcategories are editable (add, rename, recolour; built-ins can't be removed). Built-in set: Work (Working, Office, Commute), Social (Going out, Friends, Family), Health (Gym, Walk, Running, Exercise), Vacation, Errands (Paperwork, Groceries, Shopping, Chores), Learning, Hobbies, Meals, Relaxing, Sleep, Screen time (YouTube, Instagram, both filled in from app usage; other observed phone use also counts here), Other.
 
 ## Brand Commitments
 - Visual direction, chosen deliberately: the Material 3 category standard, executed at the craft level of Google Digital Wellbeing and Google Calendar.

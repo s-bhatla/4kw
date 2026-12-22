@@ -17,8 +17,8 @@ class DomainRulesTest {
     private fun signal(at: Long, type: PhoneEventType) = PhoneSignal(at, type)
 
     // Home at an arbitrary point; offsets in degrees ≈ 111 km per degree latitude.
-    private val home = KnownPlace(1, "Home", 12.9716, 77.5946, 150, PlaceKind.HOME, Category.OTHER)
-    private val gym = KnownPlace(2, "Gym", 12.9816, 77.5946, 100, PlaceKind.GYM, Category.HEALTH, Subcategory.GYM)
+    private val home = KnownPlace(1, "Home", 12.9716, 77.5946, 150, PlaceKind.HOME, Cat.OTHER)
+    private val gym = KnownPlace(2, "Gym", 12.9816, 77.5946, 100, PlaceKind.GYM, Cat.HEALTH, Sub.GYM)
 
     private fun fixAt(at: Long, place: KnownPlace) = Fix(at, place.lat, place.lon, 20f)
 
@@ -81,8 +81,8 @@ class DomainRulesTest {
         )
         val slots = LocationSlots.derive(fixes, listOf(home, gym), farAwayKm = 50, minDwellMinutes = 10, now = at(19, 19, 30))
         assertEquals(1, slots.size)
-        assertEquals(Category.HEALTH, slots.single().category)
-        assertEquals(Subcategory.GYM, slots.single().subcategory)
+        assertEquals(Cat.HEALTH, slots.single().category(Catalog.DEFAULT))
+        assertEquals(Sub.GYM, slots.single().subcategory(Catalog.DEFAULT))
         assertEquals(Interval(at(19, 18), at(19, 19, 20)), slots.single().interval)
         // 17:40–18:00 (20 min) and 19:20–19:30 (10 min) remain: both under 30 min.
         assertTrue(GapDetector.unaccounted(idle, config, zone, slots.map { it.interval }).isEmpty())
@@ -108,11 +108,11 @@ class DomainRulesTest {
     @Test
     fun `primary layer never double counts and manual entries win`() {
         val window = Interval(at(19, 4), at(20, 4))
-        val manual = Block(Interval(at(19, 9), at(19, 10)), Category.WORK, BlockSource.MANUAL, "Work")
-        val phone = Block(Interval(at(19, 8, 30), at(19, 9, 30)), Category.SCREEN, BlockSource.PHONE, "Phone")
+        val manual = Block(Interval(at(19, 9), at(19, 10)), Cat.WORK, BlockSource.MANUAL, "Work")
+        val phone = Block(Interval(at(19, 8, 30), at(19, 9, 30)), Cat.SCREEN, BlockSource.PHONE, "Phone")
         val resolved = PrimaryLayer.resolve(window, listOf(listOf(manual), listOf(phone)))
         assertEquals(
-            listOf(Interval(at(19, 8, 30), at(19, 9)) to Category.SCREEN, Interval(at(19, 9), at(19, 10)) to Category.WORK),
+            listOf(Interval(at(19, 8, 30), at(19, 9)) to Cat.SCREEN, Interval(at(19, 9), at(19, 10)) to Cat.WORK),
             resolved.map { it.interval to it.category },
         )
         assertEquals(90 * MINUTE, resolved.sumOf { it.interval.durationMs })

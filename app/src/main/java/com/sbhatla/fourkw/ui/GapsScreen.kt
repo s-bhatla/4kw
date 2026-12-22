@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sbhatla.fourkw.domain.Catalog
 import com.sbhatla.fourkw.domain.Category
 import com.sbhatla.fourkw.domain.GapInfo
 import com.sbhatla.fourkw.domain.Subcategory
@@ -33,6 +34,7 @@ import com.sbhatla.fourkw.util.Format
 @Composable
 fun GapsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
     val gaps by viewModel.pendingGaps.collectAsStateWithLifecycle()
+    val catalog by viewModel.catalog.collectAsStateWithLifecycle()
     if (gaps.isEmpty()) {
         Box(modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
             Text(
@@ -52,6 +54,7 @@ fun GapsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             Card(Modifier.fillMaxWidth()) {
                 GapEditor(
                     gap = gap,
+                    catalog = catalog,
                     modifier = Modifier.padding(16.dp),
                     onSave = { category, subcategory, note -> viewModel.fillGap(gap.id, category, subcategory, note) },
                     onLeaveUnknown = { viewModel.dismissGap(gap.id) },
@@ -64,12 +67,16 @@ fun GapsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
 @Composable
 fun GapEditor(
     gap: GapInfo,
+    catalog: Catalog,
     onSave: (Category, Subcategory?, String?) -> Unit,
     onLeaveUnknown: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var category by rememberSaveable(gap.id) { mutableStateOf<Category?>(null) }
-    var subcategory by rememberSaveable(gap.id) { mutableStateOf<Subcategory?>(null) }
+    // Ids survive recreation; the objects are looked up in the current catalog.
+    var categoryId by rememberSaveable(gap.id) { mutableStateOf<String?>(null) }
+    var subcategoryId by rememberSaveable(gap.id) { mutableStateOf<String?>(null) }
+    val category = categoryId?.let(catalog::category)
+    val subcategory = catalog.subcategory(subcategoryId)
     var note by rememberSaveable(gap.id) { mutableStateOf("") }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(Format.date(gap.interval), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -77,9 +84,9 @@ fun GapEditor(
             "${Format.range(gap.interval)}  ·  ${Format.duration(gap.interval.durationMs)}",
             style = MaterialTheme.typography.titleMedium,
         )
-        CategoryPicker(category, subcategory, onSelect = { c, s ->
-            category = c
-            subcategory = s
+        CategoryPicker(catalog, category, subcategory, onSelect = { c, s ->
+            categoryId = c.id
+            subcategoryId = s?.id
         })
         OutlinedTextField(
             value = note,

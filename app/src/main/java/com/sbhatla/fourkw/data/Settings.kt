@@ -25,6 +25,7 @@ class Settings(context: Context, fileName: String = "settings") {
             putInt(FAR_AWAY_KM, next.farAwayKm)
             putInt(PLACE_MIN_DWELL, next.placeMinDwellMinutes)
             putBoolean(TRACKING, next.trackingEnabled)
+            putBoolean(WHOLE_DAY, next.showWholeDay)
         }
         state.value = next
     }
@@ -40,6 +41,7 @@ class Settings(context: Context, fileName: String = "settings") {
             farAwayKm = prefs.getInt(FAR_AWAY_KM, d.farAwayKm),
             placeMinDwellMinutes = prefs.getInt(PLACE_MIN_DWELL, d.placeMinDwellMinutes),
             trackingEnabled = prefs.getBoolean(TRACKING, d.trackingEnabled),
+            showWholeDay = prefs.getBoolean(WHOLE_DAY, d.showWholeDay),
         )
     }
 
@@ -52,5 +54,6 @@ class Settings(context: Context, fileName: String = "settings") {
         const val FAR_AWAY_KM = "far_away_km"
         const val PLACE_MIN_DWELL = "place_min_dwell_minutes"
         const val TRACKING = "tracking_enabled"
+        const val WHOLE_DAY = "show_whole_day"
     }
 }

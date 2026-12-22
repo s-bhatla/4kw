@@ -3,6 +3,7 @@ package com.sbhatla.fourkw.data
 import androidx.room.testing.MigrationTestHelper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.sbhatla.fourkw.domain.Builtin
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -60,6 +61,22 @@ class MigrationTest {
         db.query("SELECT COUNT(*) FROM app_sessions").use { c ->
             c.moveToFirst()
             assertEquals(1, c.getInt(0))
+        }
+        db.close()
+    }
+
+    @Test
+    fun catalogAndWakeTablesAreAddedAndSeededOnOpen() {
+        helper.createDatabase(DB, 3).close()
+        helper.runMigrationsAndValidate(DB, 4, true, AppDatabase.MIGRATION_3_4).close()
+        val db = androidx.room.Room.databaseBuilder(
+            InstrumentationRegistry.getInstrumentation().targetContext,
+            AppDatabase::class.java,
+            DB,
+        ).addCallback(AppDatabase.SeedBuiltins).build()
+        kotlinx.coroutines.runBlocking {
+            assertEquals(Builtin.CATEGORIES.map { it.id }.toSet(), db.catalog().categories().map { it.id }.toSet())
+            assertEquals(Builtin.SUBCATEGORIES.size, db.catalog().subcategories().size)
         }
         db.close()
     }

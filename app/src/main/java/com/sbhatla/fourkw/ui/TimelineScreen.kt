@@ -64,7 +64,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sbhatla.fourkw.domain.Block
 import com.sbhatla.fourkw.domain.BlockSource
+import com.sbhatla.fourkw.domain.Builtin
 import com.sbhatla.fourkw.domain.CalendarView
+import com.sbhatla.fourkw.domain.Catalog
 import com.sbhatla.fourkw.domain.Category
 import com.sbhatla.fourkw.domain.DayView
 import com.sbhatla.fourkw.domain.GapInfo
@@ -93,6 +95,7 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
     val selected by viewModel.date.collectAsStateWithLifecycle()
     val config by viewModel.config.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
+    val catalog by viewModel.catalog.collectAsStateWithLifecycle()
     var weekMode by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     var answering by remember { mutableStateOf<GapInfo?>(null) }
@@ -150,17 +153,21 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
         )
         val current = day ?: return@Column
         ScaleSwitch(weekMode, onChange = { weekMode = it })
-        GlanceHeader(current, cal, weekMode, firstDayOfWeek)
+        GlanceHeader(current, cal, catalog, weekMode, firstDayOfWeek)
         RuledDayView(
             day = current,
+            wholeDay = config.showWholeDay,
+            phoneColor = catalog.category(Builtin.SCREEN).color,
             onAnswer = { answering = it },
             onEdit = { editing = it },
+            onSetWake = { at -> viewModel.setWake(current.date, at) },
         )
     }
 
     editing?.let { target ->
         EditSheet(
             target = target,
+            catalog = catalog,
             onDismiss = { editing = null },
             onRelabel = { category, subcategory ->
                 viewModel.relabel(target.interval, category, subcategory, null)
@@ -172,7 +179,7 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             },
         )
     }
-    answering?.let { gap -> AnswerSheet(gap, viewModel, onDone = { answering = null }) }
+    answering?.let { gap -> AnswerSheet(gap, catalog, viewModel, onDone = { answering = null }) }
 }
 
 @Composable
@@ -282,7 +289,7 @@ private fun ScaleSwitch(weekMode: Boolean, onChange: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun GlanceHeader(day: DayView, cal: CalendarView, weekMode: Boolean, firstDayOfWeek: java.time.DayOfWeek) {
+private fun GlanceHeader(day: DayView, cal: CalendarView, catalog: Catalog, weekMode: Boolean, firstDayOfWeek: java.time.DayOfWeek) {
     val shares = remember(day, cal, weekMode) {
         if (!weekMode) {
             day.wakingShares
@@ -290,8 +297,8 @@ private fun GlanceHeader(day: DayView, cal: CalendarView, weekMode: Boolean, fir
             val lead = (day.date.dayOfWeek.value - firstDayOfWeek.value + 7) % 7
             val start = day.date.minusDays(lead.toLong())
             val week = (0L until 7L).mapNotNull { cal.days[start.plusDays(it)] }
-            val totals = week.flatMap { it.segments }.groupBy({ it.first }, { it.second }).map { (c, ms) -> c to ms.sum() }
-            wakingShares(totals, week.sumOf { it.unknownMs })
+            val totals = week.flatMap { it.wakingTotals }.groupBy({ it.first }, { it.second }).map { (c, ms) -> c to ms.sum() }
+            wakingShares(totals, week.sumOf { it.wakingUnknownMs })
         }
     }
     val wakingMs = shares.sumOf { it.second }
@@ -324,7 +331,7 @@ private fun GlanceHeader(day: DayView, cal: CalendarView, weekMode: Boolean, fir
         }
         if (wakingMs > 0) {
             WakingRing(shares, wakingMs)
-            Legend(shares, wakingMs, Modifier.weight(1f))
+            Legend(shares, wakingMs, catalog.category(Builtin.OTHER), Modifier.weight(1f))
         } else {
             // One empty state: no ring claiming a measured zero.
             Text(
@@ -369,12 +376,12 @@ private fun WakingRing(shares: List<Pair<Category?, Long>>, totalMs: Long) {
 }
 
 @Composable
-private fun Legend(shares: List<Pair<Category?, Long>>, totalMs: Long, modifier: Modifier) {
+private fun Legend(shares: List<Pair<Category?, Long>>, totalMs: Long, other: Category, modifier: Modifier) {
     // Up to eight entries; anything smaller folds into "Rest" so the legend never scrolls.
     val shown = if (shares.size <= 8) shares else shares.take(7)
     val rest = shares.drop(shown.size).sumOf { it.second }
-    val entries = shown.map { (c, ms) -> Triple(c, c?.shortLabel ?: "Unknown", ms) } +
-        if (rest > 0) listOf(Triple(Category.OTHER, "Rest", rest)) else emptyList()
+    val entries = shown.map { (c, ms) -> Triple(c, c?.label ?: "Unknown", ms) } +
+        if (rest > 0) listOf(Triple(other, "Rest", rest)) else emptyList()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         entries.chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -418,14 +425,20 @@ private fun Swatch(category: Category?) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EditSheet(target: EditTarget, onDismiss: () -> Unit, onRelabel: (Category, Subcategory?) -> Unit, onDelete: () -> Unit) {
+private fun EditSheet(
+    target: EditTarget,
+    catalog: Catalog,
+    onDismiss: () -> Unit,
+    onRelabel: (Category, Subcategory?) -> Unit,
+    onDelete: () -> Unit,
+) {
     var choice by remember(target) { mutableStateOf<Category?>(null) }
     var subChoice by remember(target) { mutableStateOf<Subcategory?>(null) }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Ink.Surface2) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("What was this?", style = MaterialTheme.typography.titleMedium)
             Text("${Format.range(target.interval)} · ${Format.duration(target.interval.durationMs)}", style = Mono.Small, color = Ink.Text2)
-            CategoryPicker(choice, subChoice, onSelect = { c, s ->
+            CategoryPicker(catalog, choice, subChoice, onSelect = { c, s ->
                 choice = c
                 subChoice = s
             })
@@ -439,12 +452,13 @@ private fun EditSheet(target: EditTarget, onDismiss: () -> Unit, onRelabel: (Cat
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AnswerSheet(gap: GapInfo, viewModel: MainViewModel, onDone: () -> Unit) {
+private fun AnswerSheet(gap: GapInfo, catalog: Catalog, viewModel: MainViewModel, onDone: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDone, containerColor = Ink.Surface2) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
             Text("What were you doing?", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
             GapEditor(
                 gap = gap,
+                catalog = catalog,
                 onSave = { category, subcategory, note ->
                     viewModel.fillGap(gap.id, category, subcategory, note)
                     onDone()

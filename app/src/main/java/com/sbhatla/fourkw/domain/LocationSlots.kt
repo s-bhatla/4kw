@@ -6,10 +6,10 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-enum class PlaceKind(val label: String, val defaultSubcategory: Subcategory?) {
+enum class PlaceKind(val label: String, val defaultSubcategoryId: String?) {
     HOME("Home", null),
-    GYM("Gym", Subcategory.GYM),
-    FRIENDS("Friends' place", Subcategory.FRIENDS),
+    GYM("Gym", Builtin.GYM),
+    FRIENDS("Friends' place", Builtin.FRIENDS),
     OTHER("Other", null),
 }
 
@@ -30,19 +30,17 @@ enum class SlotKind { PLACE, OUT, FAR }
 
 /** A stretch of time spent somewhere other than home; these never prompt. */
 data class LocationSlot(val interval: Interval, val kind: SlotKind, val place: KnownPlace?) {
-    val category: Category
-        get() = when (kind) {
-            SlotKind.PLACE -> place!!.category
-            SlotKind.OUT -> Category.SOCIAL
-            SlotKind.FAR -> Category.VACATION
-        }
+    fun category(catalog: Catalog): Category = when (kind) {
+        SlotKind.PLACE -> place!!.category
+        SlotKind.OUT -> catalog.category(Builtin.SOCIAL)
+        SlotKind.FAR -> catalog.category(Builtin.VACATION)
+    }
 
-    val subcategory: Subcategory?
-        get() = when (kind) {
-            SlotKind.PLACE -> place!!.subcategory
-            SlotKind.OUT -> Subcategory.GOING_OUT
-            SlotKind.FAR -> null
-        }
+    fun subcategory(catalog: Catalog): Subcategory? = when (kind) {
+        SlotKind.PLACE -> place!!.subcategory
+        SlotKind.OUT -> catalog.subcategory(Builtin.GOING_OUT)
+        SlotKind.FAR -> null
+    }
 
     val label: String
         get() = when (kind) {

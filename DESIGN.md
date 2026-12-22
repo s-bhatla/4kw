@@ -101,7 +101,7 @@ components:
 
 **Creative North Star: "A month of colour that folds into the day"**
 
-4kw is a dark, quiet instrument for looking back at where waking time went. A black-grey ground carries a month grid of solid colour cells; scrolling into the day folds the month down to the current week, and the day reads as ruled lines, one per 15 minutes, against a ruler axis. Colour is information, never decoration: it belongs to the twelve categories, plus a single red for questions the owner still has to answer.
+4kw is a dark, quiet instrument for looking back at where waking time went. A black-grey ground carries a month grid of solid colour cells; scrolling into the day folds the month down to the current week, and the day reads as ruled lines, one per 15 minutes, against a ruler axis. Colour is information, never decoration: it belongs to the categories (twelve built in, more as the owner adds them), plus a single red for questions the owner still has to answer.
 
 The system is measured rather than charted. Numbers, times, dates and codes speak in Martian Mono; every word speaks in Roboto Flex. Selection is a precise set of corner brackets, not a fill or a glow. Structure comes from rules, hairlines and spacing, not from cards. Standard Material 3 navigation and controls sit around this custom core, themed into the same ink.
 
@@ -187,6 +187,8 @@ Marks are near-square: 2dp corners on month cells, the run detail panel and the 
 - **Selected:** corner brackets for the day, or across the week row in week mode.
 
 ### Ruled day (signature)
+- Shows the waking hours: from waking up (the end of the morning's sleep, else the first unlock) to falling asleep. Sleep is recorded but not drawn; "Show the whole day" in Settings brings back the full 04:00–04:00 day.
+- A 40dp key row above the lines: "Woke" in Text 2 and the time in mono-small (Bright Ink once the owner has corrected it) with a 12dp edit icon, the whole group one touch target that opens a time-input dialog with "Use the first unlock" to undo; then the line legend and the Phone swatch.
 - One line per 15 minutes on a 14dp pitch; category lines 3dp solid, in the subcategory's shade when one is set; unknown lines are 15 short grey dashes (one per minute); pending lines are 15 red dashes.
 - Ruler axis ticks: 9dp major (Text 3), 6dp hour (Outline), 3dp quarter (Hairline), hour numbers in mono-tiny.
 - Run labels appear at changes in Text 2 (red when pending), followed by a mono-small range.
@@ -200,6 +202,14 @@ Marks are near-square: 2dp corners on month cells, the run detail panel and the 
 ### Chips
 - M3 FilterChip with a circular category dot as leading icon; selected uses Surface 3 container.
 - Category picker: one wrapping row of category chips. Choosing a category that has subcategories adds a labelMedium caption ("Health, more precisely (optional)") and a second row of subcategory chips with shade dots. One tap on a category is already a full answer; tapping the chosen subcategory again clears it.
+
+### Categories screen and colour field
+- Settings › Categories and colours: plain rows (14dp dot + titleSmall for categories, indented 10dp dot + bodyMedium in Text 2 for subcategories), hairline between categories, an "Add to …" text button under each, "Add category" at the end. No cards.
+- Editing happens in a bottom sheet: name field, for subcategories a "A shade of …" switch (on = automatic shade), and otherwise the colour field.
+- Colour field: 160dp tall, hue across and OKLCH lightness 0.92→0.38 down at chroma 0.16. Every colour in use (categories, subcategories, unknown grey, pending red) sits on it as a 5dp dot ringed in ground; the pick is corner brackets edged in ground. Below it a 28dp swatch, the hex in mono-small, and either "Clear of the colours in use" (Text 3) or "Too close to …" in error red; Save stays disabled while too close (under 0.05 in OKLab). A new category starts at the point of the field farthest from every colour in use.
+
+### Updates
+- Settings › Updates: installed version in mono, "Check for updates", then release notes and "Download and install X" with a linear progress bar. Installs go through Android's own confirmation.
 
 ### Navigation
 - M3 NavigationBar with standard items; indicator in Surface 3, ink icons and Roboto Flex labels.

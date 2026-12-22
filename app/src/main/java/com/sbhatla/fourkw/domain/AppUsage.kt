@@ -64,15 +64,15 @@ object AppUsage {
      * App time only counts while the phone was observed in use, so it never claims more than phone use does.
      * [phoneSessions] are chronological and disjoint, as [PhoneActivity] derives them.
      */
-    fun screenBlocks(apps: List<AppSession>, phoneSessions: List<Interval>): List<Block> {
+    fun screenBlocks(apps: List<AppSession>, phoneSessions: List<Interval>, catalog: Catalog): List<Block> {
         val out = ArrayList<Block>()
         for (app in apps) {
-            val subcategory = Subcategory.forPackage(app.packageName) ?: continue
+            val subcategory = catalog.forPackage(app.packageName) ?: continue
             // First session that ends after the app came to the front.
             var i = phoneSessions.binarySearch { if (it.end <= app.interval.start) -1 else 1 }.let { -(it + 1) }
             while (i < phoneSessions.size && phoneSessions[i].start < app.interval.end) {
                 app.interval.intersect(phoneSessions[i])?.let {
-                    out += Block(it, Category.SCREEN, BlockSource.APP, subcategory.label, subcategory = subcategory)
+                    out += Block(it, subcategory.category, BlockSource.APP, subcategory.label, subcategory = subcategory)
                 }
                 i++
             }

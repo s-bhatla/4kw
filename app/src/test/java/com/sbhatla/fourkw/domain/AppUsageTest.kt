@@ -70,15 +70,16 @@ class AppUsageTest {
                 AppSession(instagram, Interval(at(11), at(11, 10))),
             ),
             phoneSessions = listOf(Interval(at(9, 59), at(10, 30)), Interval(at(10, 35), at(10, 50))),
+            catalog = Catalog.DEFAULT,
         )
         assertEquals(
             listOf(
-                Interval(at(10), at(10, 30)) to Subcategory.YOUTUBE,
-                Interval(at(10, 35), at(10, 40)) to Subcategory.YOUTUBE,
+                Interval(at(10), at(10, 30)) to Sub.YOUTUBE,
+                Interval(at(10, 35), at(10, 40)) to Sub.YOUTUBE,
             ),
             blocks.map { it.interval to it.subcategory },
         )
-        blocks.forEach { assertEquals(Category.SCREEN, it.category) }
+        blocks.forEach { assertEquals(Cat.SCREEN, it.category) }
     }
 
     @Test
@@ -89,14 +90,14 @@ class AppUsageTest {
             PhoneSignal(at(11), PhoneEventType.SCREEN_OFF),
         )
         val layers = Layers.derive(
-            Config(), zone, at(12), signals, emptyList(), emptyList(), emptyList(),
+            Catalog.DEFAULT, Config(), zone, at(12), signals, emptyList(), emptyList(), emptyList(),
             apps = listOf(AppSession(youtube, Interval(at(10, 15), at(10, 45)))),
         )
         val life = layers.resolve(Interval(at(9), at(12)))
         assertEquals(
             listOf(
                 Triple(Interval(at(10), at(10, 15)), BlockSource.PHONE, null),
-                Triple(Interval(at(10, 15), at(10, 45)), BlockSource.APP, Subcategory.YOUTUBE),
+                Triple(Interval(at(10, 15), at(10, 45)), BlockSource.APP, Sub.YOUTUBE),
                 Triple(Interval(at(10, 45), at(11)), BlockSource.PHONE, null),
             ),
             life.map { Triple(it.interval, it.source, it.subcategory) },

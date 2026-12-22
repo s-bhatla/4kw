@@ -1,67 +1,159 @@
 package com.sbhatla.fourkw.domain
 
 /**
- * Stable category ids are persisted. Colours are tuned for the black-grey ground and are the only
- * colour in the app besides the red reserved for unaccounted time; each one is identical everywhere.
+ * Something time can be filed under. Identity is the persisted [id]; the label and colour can be
+ * edited, so two instances with the same id are the same category whatever they look like.
  */
-enum class Category(val id: String, val label: String, val shortLabel: String, val argb: Long) {
-    WORK("work", "Work", "Work", 0xFF4C8DF6),
-    SOCIAL("social", "Social", "Social", 0xFFFF8A3D),
-    HEALTH("health", "Health", "Health", 0xFF3DD68C),
-    VACATION("vacation", "Vacation", "Vacation", 0xFF2EC4C9),
-    ERRANDS("errands", "Errands", "Errands", 0xFFAF8B5E),
-    LEARNING("learning", "Learning", "Learning", 0xFF55C6F4),
-    HOBBY("hobby", "Hobbies", "Hobbies", 0xFFFF6FA8),
-    MEALS("meals", "Meals", "Meals", 0xFFF2C94C),
-    RELAX("relax", "Relaxing", "Relax", 0xFFA3E048),
-    SLEEP("sleep", "Sleep", "Sleep", 0xFF34405A),
-    SCREEN("screen", "Screen time", "Screen", 0xFF8C9BAB),
-    OTHER("other", "Other", "Other", 0xFF807973);
+class Category(val id: String, val label: String, val argb: Long, val position: Int) {
+    override fun equals(other: Any?): Boolean = other is Category && other.id == id
+    override fun hashCode(): Int = id.hashCode()
+    override fun toString(): String = "Category($id)"
+}
 
-    /** In declaration order; the order also fixes each subcategory's shade. */
-    val subcategories: List<Subcategory> by lazy { Subcategory.entries.filter { it.category == this } }
+/**
+ * An optional refinement of a [Category]. [argb] is what is drawn: the owner's [customArgb] when set,
+ * otherwise a shade of the category colour, so a day still reads by category first.
+ */
+class Subcategory(
+    val id: String,
+    val category: Category,
+    val label: String,
+    val argb: Long,
+    val customArgb: Long?,
+    val position: Int,
+) {
+    override fun equals(other: Any?): Boolean = other is Subcategory && other.id == id
+    override fun hashCode(): Int = id.hashCode()
+    override fun toString(): String = "Subcategory($id)"
+}
+
+/** A category as stored. */
+data class CategoryRow(val id: String, val label: String, val argb: Long, val position: Int)
+
+/** A subcategory as stored; a null [argb] means "a shade of the category". */
+data class SubcategoryRow(val id: String, val categoryId: String, val label: String, val argb: Long?, val position: Int)
+
+/** Ids the app itself depends on. They always exist: built-ins are added back on every start and can't be deleted. */
+object Builtin {
+    const val WORK = "work"
+    const val SOCIAL = "social"
+    const val HEALTH = "health"
+    const val VACATION = "vacation"
+    const val ERRANDS = "errands"
+    const val LEARNING = "learning"
+    const val HOBBY = "hobby"
+    const val MEALS = "meals"
+    const val RELAX = "relax"
+    const val SLEEP = "sleep"
+    const val SCREEN = "screen"
+    const val OTHER = "other"
+
+    const val GOING_OUT = "going-out"
+    const val FRIENDS = "friends"
+    const val GYM = "gym"
+    const val YOUTUBE = "youtube"
+    const val INSTAGRAM = "instagram"
+
+    /** Time in front of these apps is filed under the subcategory automatically. */
+    val APP_SUBCATEGORIES: Map<String, String> = mapOf(
+        "com.google.android.youtube" to YOUTUBE,
+        "com.instagram.android" to INSTAGRAM,
+        "com.instagram.lite" to INSTAGRAM,
+    )
+
+    val CATEGORIES: List<CategoryRow> = listOf(
+        CategoryRow(WORK, "Work", 0xFF4C8DF6, 0),
+        CategoryRow(SOCIAL, "Social", 0xFFFF8A3D, 1),
+        CategoryRow(HEALTH, "Health", 0xFF3DD68C, 2),
+        CategoryRow(VACATION, "Vacation", 0xFF2EC4C9, 3),
+        CategoryRow(ERRANDS, "Errands", 0xFFAF8B5E, 4),
+        CategoryRow(LEARNING, "Learning", 0xFF55C6F4, 5),
+        CategoryRow(HOBBY, "Hobbies", 0xFFFF6FA8, 6),
+        CategoryRow(MEALS, "Meals", 0xFFF2C94C, 7),
+        CategoryRow(RELAX, "Relaxing", 0xFFA3E048, 8),
+        CategoryRow(SLEEP, "Sleep", 0xFF34405A, 9),
+        CategoryRow(SCREEN, "Screen time", 0xFF8C9BAB, 10),
+        CategoryRow(OTHER, "Other", 0xFF807973, 11),
+    )
+
+    val SUBCATEGORIES: List<SubcategoryRow> = listOf(
+        SubcategoryRow("working", WORK, "Working", null, 0),
+        SubcategoryRow("office", WORK, "Office", null, 1),
+        SubcategoryRow("commute", WORK, "Commute", null, 2),
+        SubcategoryRow(GOING_OUT, SOCIAL, "Going out", null, 0),
+        SubcategoryRow(FRIENDS, SOCIAL, "Friends", null, 1),
+        SubcategoryRow("family", SOCIAL, "Family", null, 2),
+        SubcategoryRow(GYM, HEALTH, "Gym", null, 0),
+        SubcategoryRow("walk", HEALTH, "Walk", null, 1),
+        SubcategoryRow("running", HEALTH, "Running", null, 2),
+        SubcategoryRow("exercise", HEALTH, "Exercise", null, 3),
+        SubcategoryRow("paperwork", ERRANDS, "Paperwork", null, 0),
+        SubcategoryRow("groceries", ERRANDS, "Groceries", null, 1),
+        SubcategoryRow("shopping", ERRANDS, "Shopping", null, 2),
+        SubcategoryRow("chores", ERRANDS, "Chores", null, 3),
+        SubcategoryRow(YOUTUBE, SCREEN, "YouTube", null, 0),
+        SubcategoryRow(INSTAGRAM, SCREEN, "Instagram", null, 1),
+    )
+}
+
+/** The categories and subcategories in effect, resolved from what is stored. */
+class Catalog(categoryRows: List<CategoryRow>, subcategoryRows: List<SubcategoryRow>) {
+    val categories: List<Category> = categoryRows.sortedBy { it.position }.map { Category(it.id, it.label, it.argb, it.position) }
+    private val categoriesById = categories.associateBy { it.id }
+
+    private val subcategoriesByCategory: Map<Category, List<Subcategory>> = subcategoryRows
+        .filter { it.categoryId in categoriesById }
+        .groupBy { categoriesById.getValue(it.categoryId) }
+        .mapValues { (category, rows) ->
+            rows.sortedBy { it.position }.mapIndexed { i, row ->
+                Subcategory(row.id, category, row.label, row.argb ?: Shades.of(category.argb, i), row.argb, row.position)
+            }
+        }
+    private val subcategoriesById = subcategoriesByCategory.values.flatten().associateBy { it.id }
+
+    /** Unknown ids (a category that no longer exists) read as Other. */
+    fun category(id: String): Category = categoriesById[id] ?: categoriesById.getValue(Builtin.OTHER)
+
+    fun subcategory(id: String?): Subcategory? = id?.let { subcategoriesById[it] }
+
+    fun subcategoriesOf(category: Category): List<Subcategory> = subcategoriesByCategory[category].orEmpty()
+
+    fun forPackage(packageName: String): Subcategory? = subcategory(Builtin.APP_SUBCATEGORIES[packageName])
 
     companion object {
-        /** Observed but unexplained time: drawn as minute dashes, never filled. */
-        const val UNKNOWN_ARGB: Long = 0xFF4A4C53
-
-        fun fromId(id: String): Category = entries.firstOrNull { it.id == id } ?: OTHER
+        val DEFAULT = Catalog(Builtin.CATEGORIES, Builtin.SUBCATEGORIES)
     }
 }
 
 /**
- * An optional refinement of a [Category]. Ids are persisted and unique across all categories.
- * Each one is drawn in its own shade of the category colour, so a day still reads by category first.
- * Time in front of one of [packages] is filed under the subcategory automatically.
+ * The colour field the owner picks from: every hue across, lightness down, at one vivid chroma
+ * (lowered only where sRGB can't show it).
  */
-enum class Subcategory(val id: String, val category: Category, val label: String, val packages: Set<String> = emptySet()) {
-    WORKING("working", Category.WORK, "Working"),
-    OFFICE("office", Category.WORK, "Office"),
-    COMMUTE("commute", Category.WORK, "Commute"),
+object Palette {
+    /** Two colours closer than this in OKLab are too easily confused on the timeline. */
+    const val MIN_DISTANCE = 0.05
+    const val CHROMA = 0.16
+    const val LIGHTEST = 0.92
+    const val DARKEST = 0.38
 
-    GOING_OUT("going-out", Category.SOCIAL, "Going out"),
-    FRIENDS("friends", Category.SOCIAL, "Friends"),
-    FAMILY("family", Category.SOCIAL, "Family"),
+    /** The field's colour at [hue] degrees and lightness [l]. */
+    fun at(hue: Double, l: Double): Long = Oklch(l.coerceIn(DARKEST, LIGHTEST), CHROMA, ((hue % 360) + 360) % 360).toArgb()
 
-    GYM("gym", Category.HEALTH, "Gym"),
-    WALK("walk", Category.HEALTH, "Walk"),
-    RUNNING("running", Category.HEALTH, "Running"),
-    EXERCISE("exercise", Category.HEALTH, "Exercise"),
-
-    PAPERWORK("paperwork", Category.ERRANDS, "Paperwork"),
-    GROCERIES("groceries", Category.ERRANDS, "Groceries"),
-    SHOPPING("shopping", Category.ERRANDS, "Shopping"),
-    CHORES("chores", Category.ERRANDS, "Chores"),
-
-    YOUTUBE("youtube", Category.SCREEN, "YouTube", setOf("com.google.android.youtube")),
-    INSTAGRAM("instagram", Category.SCREEN, "Instagram", setOf("com.instagram.android", "com.instagram.lite"));
-
-    val argb: Long by lazy { Shades.of(category.argb, category.subcategories.indexOf(this)) }
-
-    companion object {
-        fun fromId(id: String?): Subcategory? = id?.let { entries.firstOrNull { s -> s.id == it } }
-
-        fun forPackage(packageName: String): Subcategory? = entries.firstOrNull { packageName in it.packages }
+    /** The point of the field farthest from every colour in [taken], as a starting suggestion. */
+    fun freest(taken: List<Long>): Long {
+        var best = at(0.0, 0.7)
+        var bestDistance = -1.0
+        for (h in 0 until 360 step 10) {
+            for (step in 0..6) {
+                val candidate = at(h.toDouble(), DARKEST + (LIGHTEST - DARKEST) * step / 6)
+                val nearest = taken.minOfOrNull { Oklch.distance(candidate, it) } ?: Double.MAX_VALUE
+                if (nearest > bestDistance) {
+                    best = candidate
+                    bestDistance = nearest
+                }
+            }
+        }
+        return best
     }
 }
 
@@ -78,6 +170,6 @@ object Shades {
     fun of(baseArgb: Long, index: Int): Long {
         val base = Oklch.fromArgb(baseArgb)
         val steps = (1..6).flatMap { listOf(it, -it) }.filter { base.l + it * STEP in MIN_L..MAX_L }
-        return base.copy(l = base.l + steps[index] * STEP).toArgb()
+        return base.copy(l = base.l + steps[index % steps.size] * STEP).toArgb()
     }
 }

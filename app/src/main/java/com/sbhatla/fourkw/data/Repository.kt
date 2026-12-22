@@ -7,7 +7,9 @@ import com.sbhatla.fourkw.domain.Block
 import com.sbhatla.fourkw.domain.BlockSource
 import com.sbhatla.fourkw.domain.Calendar
 import com.sbhatla.fourkw.domain.CalendarView
+import com.sbhatla.fourkw.domain.Catalog
 import com.sbhatla.fourkw.domain.Category
+import com.sbhatla.fourkw.domain.CategoryRow
 import com.sbhatla.fourkw.domain.Config
 import com.sbhatla.fourkw.domain.DAY
 import com.sbhatla.fourkw.domain.DayTimeline
@@ -25,6 +27,7 @@ import com.sbhatla.fourkw.domain.PhoneEventType
 import com.sbhatla.fourkw.domain.PhoneSignal
 import com.sbhatla.fourkw.domain.ReportingDay
 import com.sbhatla.fourkw.domain.Subcategory
+import com.sbhatla.fourkw.domain.SubcategoryRow
 import com.sbhatla.fourkw.domain.UsageKind
 import com.sbhatla.fourkw.domain.UsageSignal
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +42,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.UUID
 import kotlin.math.abs
 
 class Repository(private val db: AppDatabase, val settings: Settings) {
@@ -64,9 +68,10 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
         val signals = db.phoneEvents().between(unlockAt - IDLE_LOOKBACK_MS, unlockAt).map { it.toSignal() }
         val idle = PhoneActivity.derive(signals, now = null).idles.lastOrNull { it.end == unlockAt } ?: return emptyList()
 
+        val catalog = catalog()
         val slots = LocationSlots.derive(
             fixes = db.locations().between(idle.start - LocationSlots.MAX_SAMPLE_GAP_MS, idle.end).map { it.toFix() },
-            places = db.places().all().map { it.toKnownPlace() },
+            places = db.places().all().map { it.toKnownPlace(catalog) },
             farAwayKm = config.farAwayKm,
             minDwellMinutes = config.placeMinDwellMinutes,
             now = unlockAt,
@@ -86,7 +91,11 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
         val zone = ZoneId.systemDefault()
         val window = ReportingDay.bounds(date, zone, config.dayStartHour)
         val gaps = db.gaps().observePendingOverlapping(window.start, window.end)
-        combine(observeLayers(config, zone, window.start - DAY, window.end, ticker(MINUTE)), gaps) { (layers, coverage, now), pending ->
+        combine(
+            observeLayers(config, zone, window.start - DAY, window.end, ticker(MINUTE)),
+            gaps,
+            db.wakeTimes().observe(date.toString()),
+        ) { (layers, coverage, now), pending, wake ->
             DayTimeline.build(
                 date = date,
                 zone = zone,
@@ -95,6 +104,7 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
                 coverageStart = coverage,
                 layers = layers,
                 pendingGaps = pending.map { GapInfo(it.id, Interval(it.startAt, it.endAt)) },
+                wakeOverride = wake?.at,
             )
         }
     }.flowOn(Dispatchers.Default)
@@ -110,8 +120,8 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
             val firstMonth = Calendar.firstMonth(today, earliest, zone, config.dayStartHour)
             val from = ReportingDay.bounds(firstMonth.atDay(1), zone, config.dayStartHour).start - DAY
             val to = ReportingDay.bounds(today, zone, config.dayStartHour).end
-            observeLayers(config, zone, from, to, flowOf(now)).map { (layers, coverage, at) ->
-                Calendar.build(today, firstMonth, zone, config, at, coverage, layers)
+            combine(observeLayers(config, zone, from, to, flowOf(now)), db.wakeTimes().observeAll()) { (layers, coverage, at), wakes ->
+                Calendar.build(today, firstMonth, zone, config, at, coverage, layers, wakes.associate { LocalDate.parse(it.date) to it.at })
             }
         }.flowOn(Dispatchers.Default)
 
@@ -124,15 +134,16 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
             db.activities().observeOverlapping(from, to),
             db.phoneEvents().observeEarliest(),
         ) { events, fixes, places, activities, earliest -> Observed(events, fixes, places, activities, earliest) }
-        return combine(observations, db.appSessions().observeOverlapping(from, to), clock) { o, apps, now ->
+        return combine(observations, db.appSessions().observeOverlapping(from, to), observeCatalog(), clock) { o, apps, catalog, now ->
             val layers = Layers.derive(
+                catalog = catalog,
                 config = config,
                 zone = zone,
                 now = now,
                 signals = o.events.map { it.toSignal() },
                 fixes = o.fixes.map { it.toFix() },
-                places = o.places.map { it.toKnownPlace() },
-                manual = o.activities.map { it.toBlock() },
+                places = o.places.map { it.toKnownPlace(catalog) },
+                manual = o.activities.map { it.toBlock(catalog) },
                 apps = apps.map { AppSession(it.packageName, Interval(it.startAt, it.endAt)) },
             )
             Triple(layers, o.earliest, now)
@@ -150,7 +161,37 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
     fun observePendingGaps(): Flow<List<GapInfo>> =
         db.gaps().observePending().map { list -> list.map { GapInfo(it.id, Interval(it.startAt, it.endAt)) } }
 
-    fun observePlaces(): Flow<List<KnownPlace>> = db.places().observeAll().map { list -> list.map { it.toKnownPlace() } }
+    fun observePlaces(): Flow<List<KnownPlace>> =
+        combine(db.places().observeAll(), observeCatalog()) { list, catalog -> list.map { it.toKnownPlace(catalog) } }
+
+    fun observeCatalog(): Flow<Catalog> =
+        combine(db.catalog().observeCategories(), db.catalog().observeSubcategories()) { c, s -> catalogOf(c, s) }
+
+    private suspend fun catalog(): Catalog = catalogOf(db.catalog().categories(), db.catalog().subcategories())
+
+    /** A new category goes last; its id is generated, since labels can change. */
+    suspend fun addCategory(label: String, argb: Long) {
+        val position = (db.catalog().categories().maxOfOrNull { it.position } ?: -1) + 1
+        db.catalog().insert(CategoryEntity(newId(), label, argb, position))
+    }
+
+    /** A new subcategory goes last in its category; a null [argb] gives it the next shade of the category. */
+    suspend fun addSubcategory(category: Category, label: String, argb: Long?) {
+        val position = (db.catalog().subcategories().filter { it.categoryId == category.id }.maxOfOrNull { it.position } ?: -1) + 1
+        db.catalog().insert(SubcategoryEntity(newId(), category.id, label, argb, position))
+    }
+
+    suspend fun updateCategory(category: Category, label: String, argb: Long) = db.catalog().updateCategory(category.id, label, argb)
+
+    suspend fun updateSubcategory(subcategory: Subcategory, label: String, argb: Long?) =
+        db.catalog().updateSubcategory(subcategory.id, label, argb)
+
+    /** Sets when [date] began; null goes back to what the phone observed. */
+    suspend fun setWake(date: LocalDate, at: Long?) {
+        if (at == null) db.wakeTimes().clear(date.toString()) else db.wakeTimes().set(WakeTimeEntity(date.toString(), at))
+    }
+
+    private fun newId(): String = "c-" + UUID.randomUUID().toString().take(8)
 
     suspend fun pendingGapCount(): Int = db.gaps().pendingCount()
 
@@ -250,12 +291,17 @@ private fun PhoneEventEntity.toSignal() = PhoneSignal(at, type)
 
 private fun LocationSampleEntity.toFix() = Fix(at, lat, lon, accuracyM)
 
-private fun PlaceEntity.toKnownPlace() =
-    KnownPlace(id, name, lat, lon, radiusM, kind, Category.fromId(categoryId), Subcategory.fromId(subcategoryId))
+private fun catalogOf(categories: List<CategoryEntity>, subcategories: List<SubcategoryEntity>) = Catalog(
+    categories.map { CategoryRow(it.id, it.label, it.argb, it.position) },
+    subcategories.map { SubcategoryRow(it.id, it.categoryId, it.label, it.argb, it.position) },
+)
 
-private fun ActivityEntity.toBlock(): Block {
-    val category = Category.fromId(categoryId)
-    val subcategory = Subcategory.fromId(subcategoryId)
+private fun PlaceEntity.toKnownPlace(catalog: Catalog) =
+    KnownPlace(id, name, lat, lon, radiusM, kind, catalog.category(categoryId), catalog.subcategory(subcategoryId))
+
+private fun ActivityEntity.toBlock(catalog: Catalog): Block {
+    val category = catalog.category(categoryId)
+    val subcategory = catalog.subcategory(subcategoryId)
     return Block(
         interval = Interval(startAt, endAt),
         category = category,

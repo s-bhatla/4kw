@@ -11,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sbhatla.fourkw.app
 import com.sbhatla.fourkw.domain.CalendarView
+import com.sbhatla.fourkw.domain.Catalog
 import com.sbhatla.fourkw.domain.Category
 import com.sbhatla.fourkw.domain.Config
 import com.sbhatla.fourkw.domain.DayView
@@ -77,6 +78,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val places: StateFlow<List<KnownPlace>> = repository.observePlaces()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val catalog: StateFlow<Catalog> = repository.observeCatalog()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Catalog.DEFAULT)
+
     private val permissionState = MutableStateFlow(PermissionState.read(context))
     val permissions: StateFlow<PermissionState> = permissionState.asStateFlow()
 
@@ -138,6 +142,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
     fun deletePlace(id: Long) = viewModelScope.launch { repository.deletePlace(id) }
+
+    fun addCategory(label: String, argb: Long) = viewModelScope.launch { repository.addCategory(label, argb) }
+
+    fun addSubcategory(category: Category, label: String, argb: Long?) = viewModelScope.launch {
+        repository.addSubcategory(category, label, argb)
+    }
+
+    fun updateCategory(category: Category, label: String, argb: Long) = viewModelScope.launch {
+        repository.updateCategory(category, label, argb)
+    }
+
+    fun updateSubcategory(subcategory: Subcategory, label: String, argb: Long?) = viewModelScope.launch {
+        repository.updateSubcategory(subcategory, label, argb)
+    }
+
+    /** Null goes back to the first unlock. */
+    fun setWake(date: LocalDate, at: Long?) = viewModelScope.launch { repository.setWake(date, at) }
 
     private fun launchThenSyncNotification(block: suspend () -> Unit) = viewModelScope.launch {
         block()

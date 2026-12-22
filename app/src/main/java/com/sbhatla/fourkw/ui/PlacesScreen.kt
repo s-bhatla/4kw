@@ -34,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sbhatla.fourkw.domain.Builtin
+import com.sbhatla.fourkw.domain.Catalog
 import com.sbhatla.fourkw.domain.Category
 import com.sbhatla.fourkw.domain.KnownPlace
 import com.sbhatla.fourkw.domain.PlaceKind
@@ -45,6 +47,7 @@ private val radiusOptions = listOf(75, 150, 300, 500)
 fun PlacesScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
     val places by viewModel.places.collectAsStateWithLifecycle()
     val config by viewModel.config.collectAsStateWithLifecycle()
+    val catalog by viewModel.catalog.collectAsStateWithLifecycle()
     var adding by remember { mutableStateOf(false) }
     val hasHome = places.any { it.kind == PlaceKind.HOME }
 
@@ -76,6 +79,7 @@ fun PlacesScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
 
     if (adding) {
         AddPlaceDialog(
+            catalog = catalog,
             suggestHome = !hasHome,
             onDismiss = { adding = false },
             onSave = { name, kind, category, subcategory, radius, report ->
@@ -107,20 +111,23 @@ private fun PlaceCard(place: KnownPlace, onDelete: () -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AddPlaceDialog(
+    catalog: Catalog,
     suggestHome: Boolean,
     onDismiss: () -> Unit,
     onSave: (String, PlaceKind, Category, Subcategory?, Int, (String?) -> Unit) -> Unit,
 ) {
     var kind by remember { mutableStateOf(if (suggestHome) PlaceKind.HOME else PlaceKind.GYM) }
     var name by remember { mutableStateOf(if (suggestHome) "Home" else "") }
-    var category by remember { mutableStateOf<Category?>(null) }
-    var subcategory by remember { mutableStateOf<Subcategory?>(null) }
+    var categoryId by remember { mutableStateOf<String?>(null) }
+    var subcategoryId by remember { mutableStateOf<String?>(null) }
+    val category = categoryId?.let(catalog::category)
+    val subcategory = catalog.subcategory(subcategoryId)
     var radius by remember { mutableStateOf(150) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val resolvedSubcategory = kind.defaultSubcategory ?: subcategory.takeIf { kind == PlaceKind.OTHER }
+    val resolvedSubcategory = catalog.subcategory(kind.defaultSubcategoryId) ?: subcategory.takeIf { kind == PlaceKind.OTHER }
     val resolvedCategory = resolvedSubcategory?.category
-        ?: if (kind == PlaceKind.HOME) Category.OTHER else category.takeIf { kind == PlaceKind.OTHER }
+        ?: if (kind == PlaceKind.HOME) catalog.category(Builtin.OTHER) else category.takeIf { kind == PlaceKind.OTHER }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -138,10 +145,10 @@ private fun AddPlaceDialog(
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (kind == PlaceKind.OTHER) {
                     Text("Time here counts as", style = MaterialTheme.typography.labelLarge)
-                    CategoryPicker(category, subcategory, onSelect = { c, s ->
-                        category = c
-                        subcategory = s
-                    }, options = Category.entries - Category.SLEEP)
+                    CategoryPicker(catalog, category, subcategory, onSelect = { c, s ->
+                        categoryId = c.id
+                        subcategoryId = s?.id
+                    }, options = catalog.categories.filter { it.id != Builtin.SLEEP })
                 }
                 Text("Radius", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
