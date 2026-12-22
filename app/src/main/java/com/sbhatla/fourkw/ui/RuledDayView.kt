@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.sbhatla.fourkw.domain.BlockSource
 import com.sbhatla.fourkw.domain.Builtin
 import com.sbhatla.fourkw.domain.DayView
@@ -153,7 +154,10 @@ internal fun RuledDayView(
     val labels: List<TextLayoutResult> = remember(runs, nameStyle, density) {
         runs.map { run -> measurer.measure(runLabel(run.head, zone, nameStyle), nameStyle, TextOverflow.Ellipsis, softWrap = false, maxLines = 1, constraints = Constraints(maxWidth = labelWidthPx)) }
     }
-    val hourLabels = remember(density) { List(24) { measurer.measure("%02d".format(it), Mono.Tiny.copy(color = Ink.Text2)) } }
+    val hourLabels = remember(density) {
+        val style = Mono.Tiny.copy(color = Ink.Text2, fontSize = 8.sp, lineHeight = 10.sp)
+        List(24) { measurer.measure("%02d".format(it), style) }
+    }
     val nowLabel = remember(day.observedUntil, day.isToday) {
         if (day.isToday) measurer.measure("NOW ${Format.time(day.observedUntil, zone)}", Mono.Tiny.copy(color = Ink.Text)) else null
     }
@@ -229,7 +233,7 @@ private fun DrawScope.drawDay(
     val lineSpan = lineRight - lineLeft
     val rows = minuteOfRow.size
 
-    // Ruler: a spine, a fine tick per quarter hour, longer each hour, labelled every two hours.
+    // Ruler: a spine, a fine tick per quarter hour, longer each hour and longest every two, every hour labelled.
     drawLine(Ink.Hairline, Offset(rulerRight - 0.5f, top), Offset(rulerRight - 0.5f, top + rows * rowPx), 1f)
     for (r in 0 until rows) {
         val cy = top + r * rowPx + rowPx / 2
@@ -238,7 +242,7 @@ private fun DrawScope.drawDay(
         val hourMark = minute % 60 == 0
         val length = (if (major) 9.dp else if (hourMark) 6.dp else 3.dp).toPx()
         drawLine(if (major) Ink.Text3 else if (hourMark) Ink.Outline else Ink.Hairline, Offset(rulerRight - length, cy), Offset(rulerRight, cy), 1.dp.toPx())
-        if (major) {
+        if (hourMark) {
             val label = hourLabels[minute / 60]
             drawText(label, topLeft = Offset(rulerRight - 12.dp.toPx() - label.size.width, cy - label.size.height / 2f))
         }

@@ -190,7 +190,7 @@ Marks are near-square: 2dp corners on month cells, the run detail panel and the 
 - Shows the waking hours: from waking up (the end of the morning's sleep, else the first unlock) to falling asleep. Sleep is recorded but not drawn; "Show the whole day" in Settings brings back the full 04:00–04:00 day.
 - A 40dp key row above the lines: "Woke" in Text 2 and the time in mono-small (Bright Ink once the owner has corrected it) with a 12dp edit icon, the whole group one touch target that opens a time-input dialog with "Use the first unlock" to undo; then the line legend and the Phone swatch.
 - One line per 15 minutes on a 14dp pitch; category lines 3dp solid, in the subcategory's shade when one is set; unknown lines are 15 short grey dashes (one per minute); pending lines are 15 red dashes.
-- Ruler axis ticks: 9dp major (Text 3), 6dp hour (Outline), 3dp quarter (Hairline), hour numbers in mono-tiny.
+- Ruler axis ticks: 9dp major (Text 3), 6dp hour (Outline), 3dp quarter (Hairline); every hour numbered in mono-tiny at 8sp.
 - Run labels appear at changes in Text 2 (red when pending), followed by a mono-small range.
 - Phone edge marks in category-screen, proportional height, minimum 3dp.
 - Now line: 1dp Bright Ink rule with a "NOW" mono-tiny stamp.
