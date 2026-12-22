@@ -133,7 +133,7 @@ fun UpdateSection() {
                 }
                 if (p.release.notes.isNotEmpty()) {
                     Text(
-                        p.release.notes,
+                        plainText(p.release.notes),
                         style = MaterialTheme.typography.bodySmall,
                         color = Ink.Text2,
                         maxLines = 4,
@@ -179,6 +179,11 @@ private fun CheckButton(onClick: () -> Unit) {
 private fun Note(text: String) {
     Text(text, style = MaterialTheme.typography.bodyMedium, color = Ink.Text2)
 }
+
+/** Release notes are Markdown; shown as text, emphasis and code marks go and list dashes become bullets. */
+private fun plainText(markdown: String): String =
+    markdown.replace("**", "").replace("`", "").lines()
+        .joinToString("\n") { it.replaceFirst(Regex("^\\s*[-*] "), "• ") }
 
 /** [UpdateException]s are already written for the owner; anything else gets [fallback]. */
 private fun IOException.readable(fallback: String): String = if (this is UpdateException) message.orEmpty() else fallback
