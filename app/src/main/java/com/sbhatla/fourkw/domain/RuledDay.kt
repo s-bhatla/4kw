@@ -45,10 +45,11 @@ object RuledDay {
         val raws = (first..last).map { i ->
             // The first line starts when the shown part does, not at its quarter-hour boundary.
             val slice = Interval(maxOf(origin + i * SLICE_MS, shown.start), minOf(origin + (i + 1) * SLICE_MS, shown.end))
-            val gap = day.pendingGaps.maxByOrNull { it.interval.intersect(slice)?.durationMs ?: 0 }
-                ?.takeIf { (it.interval.intersect(slice)?.durationMs ?: 0) * 2 >= slice.durationMs }
             val block = day.life.maxByOrNull { it.interval.intersect(slice)?.durationMs ?: 0 }
                 ?.takeIf { (it.interval.intersect(slice)?.durationMs ?: 0) * 2 >= slice.durationMs }
+            // What the owner entered inside a question's time answers that part; the rest still asks.
+            val gap = day.pendingGaps.maxByOrNull { it.interval.intersect(slice)?.durationMs ?: 0 }
+                ?.takeIf { (it.interval.intersect(slice)?.durationMs ?: 0) * 2 >= slice.durationMs && block?.source != BlockSource.MANUAL }
             val kind = when {
                 gap != null -> SliceKind.PENDING
                 block != null -> SliceKind.LIFE
@@ -73,7 +74,11 @@ object RuledDay {
             val tail = raws[members.last()]
             when (head.kind) {
                 SliceKind.LIFE -> Interval(maxOf(head.block!!.interval.start, shown.start), minOf(tail.block!!.interval.end, shown.end))
-                SliceKind.PENDING -> head.gap!!.interval
+                SliceKind.PENDING -> {
+                    val lines = Interval(head.interval.start, tail.interval.end)
+                    val entered = day.life.filter { it.source == BlockSource.MANUAL }.map { it.interval }
+                    head.gap!!.interval.minus(entered).firstOrNull { it.overlaps(lines) } ?: head.gap.interval
+                }
                 SliceKind.UNKNOWN -> Interval(head.interval.start, tail.interval.end)
             }
         }

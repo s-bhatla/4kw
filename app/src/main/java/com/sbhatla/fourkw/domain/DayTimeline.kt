@@ -16,6 +16,9 @@ data class Block(
 ) {
     /** The subcategory's shade when there is one, else the category colour. */
     val argb: Long get() = subcategory?.argb ?: category.argb
+
+    /** What the block is called when nothing more specific names it. */
+    val defaultLabel: String get() = subcategory?.label ?: category.label
 }
 
 data class GapInfo(val id: Long, val interval: Interval)
@@ -23,10 +26,11 @@ data class GapInfo(val id: Long, val interval: Interval)
 object PrimaryLayer {
     /**
      * Mutually exclusive accounting: layers are in priority order, and each block only claims
-     * time no earlier block has claimed. Whatever stays unclaimed is unknown.
+     * time no earlier block has claimed. Whatever stays unclaimed is unknown; [cleared] time is
+     * claimed before any layer, so it stays unknown whatever was inferred there.
      */
-    fun resolve(window: Interval, layers: List<List<Block>>): List<Block> {
-        val claimed = ArrayList<Interval>()
+    fun resolve(window: Interval, layers: List<List<Block>>, cleared: List<Interval> = emptyList()): List<Block> {
+        val claimed = ArrayList<Interval>(cleared)
         val out = ArrayList<Block>()
         for (layer in layers) {
             for (block in layer) {
@@ -41,12 +45,32 @@ object PrimaryLayer {
     }
 }
 
+/** What reporting days are made of: the primary timeline and the phone lane, asked one day at a time. */
+interface DaySource {
+    /** Primary activities within [visible], in time order, never overlapping. */
+    fun life(visible: Interval): List<Block>
+
+    fun phoneSessions(visible: Interval): List<Interval>
+
+    fun firstUnlock(visible: Interval): Long?
+}
+
 /** Everything inferred over a span of observations, before it is cut into reporting days. */
-class Layers private constructor(val phone: PhoneActivity, private val ordered: List<List<Block>>) {
+class Layers private constructor(
+    val phone: PhoneActivity,
+    private val ordered: List<List<Block>>,
+    private val cleared: List<Interval>,
+) : DaySource {
 
     /** Primary activities within [window]; manual > sleep > known place > out/away > categorized app > phone. */
     fun resolve(window: Interval): List<Block> =
-        PrimaryLayer.resolve(window, ordered.map { layer -> layer.filter { it.interval.overlaps(window) } })
+        PrimaryLayer.resolve(window, ordered.map { layer -> layer.filter { it.interval.overlaps(window) } }, cleared.filter { it.overlaps(window) })
+
+    override fun life(visible: Interval): List<Block> = resolve(visible)
+
+    override fun phoneSessions(visible: Interval): List<Interval> = phone.sessions.mapNotNull { it.intersect(visible) }
+
+    override fun firstUnlock(visible: Interval): Long? = phone.sessions.firstNotNullOfOrNull { it.intersect(visible) }?.start
 
     companion object {
         fun derive(
@@ -57,8 +81,11 @@ class Layers private constructor(val phone: PhoneActivity, private val ordered: 
             signals: List<PhoneSignal>,
             fixes: List<Fix>,
             places: List<KnownPlace>,
+            /** The owner's entries, newest first, so a newer entry wins where two overlap. */
             manual: List<Block>,
             apps: List<AppSession>,
+            /** Time the owner said nothing is known about. */
+            cleared: List<Interval> = emptyList(),
         ): Layers {
             val phone = PhoneActivity.derive(signals, now)
             val sleepCategory = catalog.category(Builtin.SLEEP)
@@ -72,9 +99,36 @@ class Layers private constructor(val phone: PhoneActivity, private val ordered: 
             val appBlocks = AppUsage.screenBlocks(apps, phone.sessions, catalog)
             val screen = catalog.category(Builtin.SCREEN)
             val phoneBlocks = phone.sessions.map { Block(it, screen, BlockSource.PHONE, "Phone") }
-            return Layers(phone, listOf(manual, sleep, placeBlocks, roamingBlocks, appBlocks, phoneBlocks))
+            return Layers(phone, listOf(manual, sleep, placeBlocks, roamingBlocks, appBlocks, phoneBlocks), cleared)
         }
     }
+}
+
+/**
+ * Days whose timeline is stored for good: the stored [entries] are the day, and time without one is unknown.
+ * [phone] is the phone lane when it is needed (the day view); [firstUnlocks] are the stored first unlock of each day.
+ */
+class StoredTimeline(entries: List<Block>, private val phone: List<Interval>, firstUnlocks: List<Long>) : DaySource {
+    private val entries = entries.sortedBy { it.interval.start }
+    private val firstUnlocks = firstUnlocks.sorted()
+
+    override fun life(visible: Interval): List<Block> =
+        PrimaryLayer.resolve(visible, listOf(entries.filter { it.interval.overlaps(visible) }))
+
+    override fun phoneSessions(visible: Interval): List<Interval> = phone.mapNotNull { it.intersect(visible) }
+
+    override fun firstUnlock(visible: Interval): Long? = firstUnlocks.firstOrNull { it >= visible.start && it < visible.end }
+}
+
+/** Stored days before [boundary] (a reporting-day start), inference from it on. */
+class SplitSource(private val boundary: Long, private val stored: DaySource, private val live: DaySource) : DaySource {
+    private fun pick(visible: Interval) = if (visible.start < boundary) stored else live
+
+    override fun life(visible: Interval) = pick(visible).life(visible)
+
+    override fun phoneSessions(visible: Interval) = pick(visible).phoneSessions(visible)
+
+    override fun firstUnlock(visible: Interval) = pick(visible).firstUnlock(visible)
 }
 
 /** A stretch of waking time in chronological order; [category] null means observed but unknown. */
@@ -151,7 +205,7 @@ object DayTimeline {
         config: Config,
         now: Long,
         coverageStart: Long?,
-        layers: Layers,
+        source: DaySource,
         pendingGaps: List<GapInfo>,
         wakeOverride: Long?,
     ): DayView {
@@ -159,10 +213,10 @@ object DayTimeline {
         val observedUntil = now.coerceIn(window.start, window.end)
         val observedFrom = (coverageStart ?: observedUntil).coerceIn(window.start, observedUntil)
         val visible = Interval(observedFrom, observedUntil)
-        val phoneSessions = layers.phone.sessions.mapNotNull { it.intersect(visible) }
+        val phoneSessions = source.phoneSessions(visible)
 
-        val resolved = layers.resolve(visible)
-        val detectedWake = detectWake(resolved, phoneSessions, visible, window)
+        val resolved = source.life(visible)
+        val detectedWake = detectWake(resolved, source.firstUnlock(visible), visible, window)
         val wake = (wakeOverride ?: detectedWake).coerceIn(visible.start, visible.end)
         // Waking up earlier than the phone noticed ends the morning's sleep there; the rest is unknown.
         val life = resolved.map { b ->
@@ -191,10 +245,10 @@ object DayTimeline {
     }
 
     /** The end of the last sleep that began in the first half of the day; without one, the first unlock. */
-    private fun detectWake(life: List<Block>, phoneSessions: List<Interval>, visible: Interval, window: Interval): Long {
+    private fun detectWake(life: List<Block>, firstUnlock: Long?, visible: Interval, window: Interval): Long {
         val midday = window.start + window.durationMs / 2
         return life.lastOrNull { it.category.id == Builtin.SLEEP && it.interval.start < midday }?.interval?.end
-            ?: phoneSessions.firstOrNull()?.start
+            ?: firstUnlock
             ?: visible.start
     }
 
@@ -237,14 +291,14 @@ object Calendar {
         config: Config,
         now: Long,
         coverageStart: Long?,
-        layers: Layers,
+        source: DaySource,
         wakeOverrides: Map<LocalDate, Long>,
     ): CalendarView {
         val months = generateSequence(firstMonth) { it.plusMonths(1) }.takeWhile { it <= YearMonth.from(today) }.toList()
         val days = HashMap<LocalDate, DaySummary>()
         var date = firstMonth.atDay(1)
         while (!date.isAfter(today)) {
-            val view = DayTimeline.build(date, zone, config, now, coverageStart, layers, emptyList(), wakeOverrides[date])
+            val view = DayTimeline.build(date, zone, config, now, coverageStart, source, emptyList(), wakeOverrides[date])
             days[date] = DaySummary(
                 date = date,
                 dayMs = view.window.durationMs,

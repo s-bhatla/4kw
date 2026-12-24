@@ -1,8 +1,10 @@
 package com.sbhatla.fourkw.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.sbhatla.fourkw.domain.BlockSource
 import com.sbhatla.fourkw.domain.PhoneEventType
 import com.sbhatla.fourkw.domain.PlaceKind
 
@@ -74,11 +76,17 @@ data class PlaceEntity(
     val subcategoryId: String? = null,
 )
 
-/** Something the person said they did. Overrides every inferred source for its time range. */
+/**
+ * One stretch of the stored timeline; entries never overlap.
+ * - In days still being observed (today and yesterday), entries are the owner's corrections and override
+ *   everything inferred; a null [categoryId] says "nothing known here" and suppresses inference.
+ * - Once a day is stored (see [StoredDayEntity]), its entries are the whole day: inferred stretches are
+ *   written here with their [source], and time without an entry is unknown.
+ */
 @Entity(tableName = "activities", indices = [Index("startAt"), Index("endAt"), Index("gapId")])
 data class ActivityEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val categoryId: String,
+    val categoryId: String?,
     val subcategoryId: String? = null,
     val startAt: Long,
     val endAt: Long,
@@ -86,6 +94,18 @@ data class ActivityEntity(
     /** The gap this entry answered, if any; deleting the entry reopens the gap. */
     val gapId: Long?,
     val createdAt: Long,
+    @ColumnInfo(defaultValue = "MANUAL") val source: BlockSource = BlockSource.MANUAL,
+    /** The inferred name (a place, an app) when it differs from the category or subcategory name. */
+    val label: String? = null,
+)
+
+/** A reporting day ([date], ISO yyyy-MM-dd) whose timeline has been written to the activities table for good. */
+@Entity(tableName = "stored_days")
+data class StoredDayEntity(
+    @PrimaryKey val date: String,
+    /** The first unlock of the day, for finding when it began without the raw phone events. */
+    val firstUnlockAt: Long?,
+    val storedAt: Long,
 )
 
 enum class GapStatus { PENDING, FILLED, DISMISSED }

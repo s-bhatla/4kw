@@ -12,6 +12,9 @@ import com.sbhatla.fourkw.domain.Category
 import com.sbhatla.fourkw.domain.CategoryRow
 import com.sbhatla.fourkw.domain.Config
 import com.sbhatla.fourkw.domain.DAY
+import com.sbhatla.fourkw.domain.DaySource
+import com.sbhatla.fourkw.domain.SplitSource
+import com.sbhatla.fourkw.domain.StoredTimeline
 import com.sbhatla.fourkw.domain.DayTimeline
 import com.sbhatla.fourkw.domain.DayView
 import com.sbhatla.fourkw.domain.Fix
@@ -35,6 +38,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -46,6 +52,7 @@ import java.util.UUID
 import kotlin.math.abs
 
 class Repository(private val db: AppDatabase, val settings: Settings) {
+    private val storing = Mutex()
 
     fun today(): LocalDate =
         ReportingDay.dateOf(System.currentTimeMillis(), ZoneId.systemDefault(), settings.config.value.dayStartHour)
@@ -86,44 +93,141 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
         return gaps.filterIndexed { i, _ -> ids[i] != -1L }
     }
 
+    /** A stored day is read from its entries; a day still being observed is inferred, and follows the clock. */
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeDay(date: LocalDate): Flow<DayView> = settings.config.flatMapLatest { config ->
-        val zone = ZoneId.systemDefault()
-        val window = ReportingDay.bounds(date, zone, config.dayStartHour)
-        val gaps = db.gaps().observePendingOverlapping(window.start, window.end)
-        combine(
-            observeLayers(config, zone, window.start - DAY, window.end, ticker(MINUTE)),
-            gaps,
-            db.wakeTimes().observe(date.toString()),
-        ) { (layers, coverage, now), pending, wake ->
-            DayTimeline.build(
-                date = date,
-                zone = zone,
-                config = config,
-                now = now,
-                coverageStart = coverage,
-                layers = layers,
-                pendingGaps = pending.map { GapInfo(it.id, Interval(it.startAt, it.endAt)) },
-                wakeOverride = wake?.at,
+        flow {
+            storeSettledDays()
+            val zone = ZoneId.systemDefault()
+            val window = ReportingDay.bounds(date, zone, config.dayStartHour)
+            val source: Flow<Triple<DaySource, Long?, Long>> =
+                if (db.storedDays().get(date.toString()) != null) {
+                    observeStoredDay(date, window)
+                } else {
+                    // A day after the window too: the night's sleep only ends at the next morning's unlock.
+                    observeLayers(config, zone, window.start - DAY, window.end + DAY, ticker(MINUTE))
+                }
+            emitAll(
+                combine(
+                    source,
+                    db.gaps().observePendingOverlapping(window.start, window.end),
+                    db.wakeTimes().observe(date.toString()),
+                ) { (days, coverage, now), pending, wake ->
+                    DayTimeline.build(
+                        date = date,
+                        zone = zone,
+                        config = config,
+                        now = now,
+                        coverageStart = coverage,
+                        source = days,
+                        pendingGaps = pending.map { GapInfo(it.id, Interval(it.startAt, it.endAt)) },
+                        wakeOverride = wake?.at,
+                    )
+                },
             )
         }
     }.flowOn(Dispatchers.Default)
 
-    /** Day composition for every day from the first month shown through today. */
+    /**
+     * Day composition for every day from the first month shown through today: stored days from their
+     * entries, and only today and yesterday inferred from what was observed.
+     */
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeCalendar(): Flow<CalendarView> =
         combine(settings.config, db.phoneEvents().observeEarliest(), ticker(CALENDAR_REFRESH_MS)) { config, earliest, now ->
             Triple(config, earliest, now)
         }.flatMapLatest { (config, earliest, now) ->
-            val zone = ZoneId.systemDefault()
-            val today = ReportingDay.dateOf(now, zone, config.dayStartHour)
-            val firstMonth = Calendar.firstMonth(today, earliest, zone, config.dayStartHour)
-            val from = ReportingDay.bounds(firstMonth.atDay(1), zone, config.dayStartHour).start - DAY
-            val to = ReportingDay.bounds(today, zone, config.dayStartHour).end
-            combine(observeLayers(config, zone, from, to, flowOf(now)), db.wakeTimes().observeAll()) { (layers, coverage, at), wakes ->
-                Calendar.build(today, firstMonth, zone, config, at, coverage, layers, wakes.associate { LocalDate.parse(it.date) to it.at })
+            flow {
+                storeSettledDays(now)
+                val zone = ZoneId.systemDefault()
+                val today = ReportingDay.dateOf(now, zone, config.dayStartHour)
+                val firstMonth = Calendar.firstMonth(today, earliest, zone, config.dayStartHour)
+                val from = ReportingDay.bounds(firstMonth.atDay(1), zone, config.dayStartHour).start
+                val boundary = ReportingDay.bounds(today.minusDays(LIVE_DAYS - 1), zone, config.dayStartHour).start
+                val to = ReportingDay.bounds(today, zone, config.dayStartHour).end
+                val stored = combine(
+                    db.activities().observeOverlapping(from, boundary),
+                    db.storedDays().observeAll(),
+                    observeCatalog(),
+                ) { entries, days, catalog ->
+                    StoredTimeline(entries.mapNotNull { it.toBlock(catalog) }, emptyList(), days.mapNotNull { it.firstUnlockAt })
+                }
+                emitAll(
+                    combine(observeLayers(config, zone, boundary - DAY, to, flowOf(now)), stored, db.wakeTimes().observeAll()) { (layers, coverage, at), storedDays, wakes ->
+                        val source = SplitSource(boundary, storedDays, layers)
+                        Calendar.build(today, firstMonth, zone, config, at, coverage, source, wakes.associate { LocalDate.parse(it.date) to it.at })
+                    },
+                )
             }
         }.flowOn(Dispatchers.Default)
+
+    /** A stored day: its entries, and the phone lane from the raw events. */
+    private fun observeStoredDay(date: LocalDate, window: Interval): Flow<Triple<DaySource, Long?, Long>> =
+        combine(
+            db.activities().observeOverlapping(window.start, window.end),
+            db.phoneEvents().observeBetween(window.start - DAY, window.end),
+            db.storedDays().observe(date.toString()),
+            db.phoneEvents().observeEarliest(),
+            observeCatalog(),
+        ) { entries, events, stored, earliest, catalog ->
+            val now = System.currentTimeMillis()
+            val phone = PhoneActivity.derive(events.map { it.toSignal() }, now).sessions
+            Triple(StoredTimeline(entries.mapNotNull { it.toBlock(catalog) }, phone, listOfNotNull(stored?.firstUnlockAt)), earliest, now)
+        }
+
+    /**
+     * Writes every settled day (anything before yesterday) that is not stored yet. From then on the day is
+     * its entries: later observations, places or rule changes no longer reshape it, and every stretch of it
+     * can be edited directly.
+     */
+    suspend fun storeSettledDays(now: Long = System.currentTimeMillis()) = storing.withLock {
+        val config = settings.config.value
+        val zone = ZoneId.systemDefault()
+        val coverage = db.phoneEvents().earliest() ?: return@withLock
+        val last = ReportingDay.dateOf(now, zone, config.dayStartHour).minusDays(LIVE_DAYS)
+        var date = db.storedDays().latest()?.let { LocalDate.parse(it).plusDays(1) }
+            ?: ReportingDay.dateOf(coverage, zone, config.dayStartHour)
+        while (!date.isAfter(last)) {
+            storeDay(date, config, zone, now, coverage)
+            date = date.plusDays(1)
+        }
+    }
+
+    /** Replaces the entries inside [date] with its resolved timeline: the owner's entries keep their identity. */
+    private suspend fun storeDay(date: LocalDate, config: Config, zone: ZoneId, now: Long, coverage: Long) = db.withTransaction {
+        val window = ReportingDay.bounds(date, zone, config.dayStartHour)
+        var firstUnlock: Long? = null
+        if (window.end > coverage) {
+            // A day either side: sleep and visits that cross the day's edges are only known from both ends.
+            val from = window.start - DAY
+            val to = window.end + DAY
+            val catalog = catalog()
+            val entries = db.activities().overlapping(from, to)
+            val layers = Layers.derive(
+                catalog = catalog,
+                config = config,
+                zone = zone,
+                now = now,
+                signals = db.phoneEvents().between(from, to).map { it.toSignal() },
+                fixes = db.locations().between(from, to).map { it.toFix() },
+                places = db.places().all().map { it.toKnownPlace(catalog) },
+                manual = entries.manualBlocks(catalog),
+                apps = db.appSessions().overlapping(from, to).map { AppSession(it.packageName, Interval(it.startAt, it.endAt)) },
+                cleared = entries.clearedTime(),
+            )
+            val visible = Interval(maxOf(window.start, coverage), window.end)
+            firstUnlock = layers.firstUnlock(visible)
+            val inside = entries.filter { it.interval.overlaps(window) }
+            val byId = inside.associateBy { it.id }
+            val outside = inside.flatMap { e -> e.interval.minus(listOf(window)).map { e.copy(id = 0, startAt = it.start, endAt = it.end) } }
+            val day = layers.life(visible).map { b ->
+                b.activityId?.let(byId::get)?.copy(id = 0, startAt = b.interval.start, endAt = b.interval.end) ?: b.toEntity(now)
+            }
+            db.activities().deleteAll(inside.map { it.id })
+            db.activities().insertAll(outside + day)
+        }
+        db.storedDays().insert(StoredDayEntity(date.toString(), firstUnlock, now))
+    }
 
     /** Inference over [from, to], recomputed whenever observations, places or manual entries change. */
     private fun observeLayers(config: Config, zone: ZoneId, from: Long, to: Long, clock: Flow<Long>): Flow<Triple<Layers, Long?, Long>> {
@@ -143,8 +247,9 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
                 signals = o.events.map { it.toSignal() },
                 fixes = o.fixes.map { it.toFix() },
                 places = o.places.map { it.toKnownPlace(catalog) },
-                manual = o.activities.map { it.toBlock(catalog) },
+                manual = o.activities.manualBlocks(catalog),
                 apps = apps.map { AppSession(it.packageName, Interval(it.startAt, it.endAt)) },
+                cleared = o.activities.clearedTime(),
             )
             Triple(layers, o.earliest, now)
         }
@@ -216,42 +321,66 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
         sessions.openSince ?: to
     }
 
+    /** The answer fills the question's time, except what the owner already entered inside it. */
     suspend fun fillGap(gapId: Long, category: Category, subcategory: Subcategory?, note: String?) = db.withTransaction {
         val gap = db.gaps().get(gapId) ?: return@withTransaction
-        db.activities().insert(
-            ActivityEntity(
-                categoryId = category.id,
-                subcategoryId = subcategory?.id,
-                startAt = gap.startAt,
-                endAt = gap.endAt,
-                note = note,
-                gapId = gap.id,
-                createdAt = System.currentTimeMillis(),
-            ),
-        )
+        val entered = db.activities().overlapping(gap.startAt, gap.endAt)
+            .filter { it.source == BlockSource.MANUAL && it.categoryId != null }
+            .map { it.interval }
+        Interval(gap.startAt, gap.endAt).minus(entered).forEach { paintEntry(it, category, subcategory, note, label = null, gapId = gap.id) }
         db.gaps().setStatus(gap.id, GapStatus.FILLED)
     }
 
     suspend fun dismissGap(gapId: Long) = db.gaps().setStatus(gapId, GapStatus.DISMISSED)
 
-    suspend fun addActivity(interval: Interval, category: Category, subcategory: Subcategory?, note: String?) {
-        db.activities().insert(
-            ActivityEntity(
-                categoryId = category.id,
-                subcategoryId = subcategory?.id,
-                startAt = interval.start,
-                endAt = interval.end,
-                note = note,
-                gapId = null,
-                createdAt = System.currentTimeMillis(),
-            ),
-        )
+    /**
+     * Writes [interval] as one entry; [category] null means "nothing known here", which also stops
+     * anything inferred from showing there. Entries it overlaps keep only their parts outside it.
+     */
+    suspend fun paint(interval: Interval, category: Category?, subcategory: Subcategory?, note: String?) = db.withTransaction {
+        paintEntry(interval, category, subcategory, note, label = null, gapId = null)
+    }
+
+    /**
+     * Moves a stretch of the timeline from [from] to [to], keeping what it is. Time it gives up becomes
+     * unknown, except where one of the owner's own entries gave way: there, whatever was observed shows again.
+     */
+    suspend fun adjust(from: Interval, to: Interval, block: Block) = db.withTransaction {
+        val original = block.activityId?.let { db.activities().get(it) }
+        if (block.source == BlockSource.MANUAL) cutAway(from) else paintEntry(from, null, null, null, label = null, gapId = null)
+        val label = if (original?.note != null) null else block.label.takeIf { it != block.defaultLabel }
+        paintEntry(to, block.category, block.subcategory, original?.note, label, original?.gapId)
     }
 
     suspend fun deleteActivity(id: Long) = db.withTransaction {
         val activity = db.activities().get(id) ?: return@withTransaction
         db.activities().delete(id)
-        activity.gapId?.let { db.gaps().setStatus(it, GapStatus.PENDING) }
+        // An answer cut in two by later edits keeps its question answered while any part of it is left.
+        activity.gapId?.let { if (db.activities().countForGap(it) == 0) db.gaps().setStatus(it, GapStatus.PENDING) }
+    }
+
+    private suspend fun paintEntry(interval: Interval, category: Category?, subcategory: Subcategory?, note: String?, label: String?, gapId: Long?) {
+        cutAway(interval)
+        db.activities().insert(
+            ActivityEntity(
+                categoryId = category?.id,
+                subcategoryId = subcategory?.id,
+                startAt = interval.start,
+                endAt = interval.end,
+                note = note,
+                gapId = gapId,
+                createdAt = System.currentTimeMillis(),
+                label = label,
+            ),
+        )
+    }
+
+    /** Cuts [interval] out of every entry, keeping the parts outside it. */
+    private suspend fun cutAway(interval: Interval) {
+        val hit = db.activities().overlapping(interval.start, interval.end)
+        if (hit.isEmpty()) return
+        db.activities().deleteAll(hit.map { it.id })
+        db.activities().insertAll(hit.flatMap { e -> e.interval.minus(listOf(interval)).map { e.copy(id = 0, startAt = it.start, endAt = it.end) } })
     }
 
     suspend fun addPlace(place: KnownPlace) {
@@ -284,8 +413,31 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
 
         /** The same unlock seen by the broadcast, the lock-screen check and the usage record lands within this. */
         const val UNLOCK_MATCH_MS = 5_000L
+
+        /** Today and yesterday stay inferred: late unlocks, usage records and overnight sleep can still reshape them. */
+        const val LIVE_DAYS = 2L
     }
 }
+
+private val ActivityEntity.interval: Interval get() = Interval(startAt, endAt)
+
+/** The owner's entries as blocks, newest first so a newer entry wins where old ones still overlap. */
+private fun List<ActivityEntity>.manualBlocks(catalog: Catalog): List<Block> =
+    sortedByDescending { it.createdAt }.mapNotNull { it.toBlock(catalog) }
+
+private fun List<ActivityEntity>.clearedTime(): List<Interval> = filter { it.categoryId == null }.map { it.interval }
+
+private fun Block.toEntity(now: Long) = ActivityEntity(
+    categoryId = category.id,
+    subcategoryId = subcategory?.id,
+    startAt = interval.start,
+    endAt = interval.end,
+    note = null,
+    gapId = null,
+    createdAt = now,
+    source = source,
+    label = label.takeIf { it != defaultLabel },
+)
 
 private fun PhoneEventEntity.toSignal() = PhoneSignal(at, type)
 
@@ -299,14 +451,15 @@ private fun catalogOf(categories: List<CategoryEntity>, subcategories: List<Subc
 private fun PlaceEntity.toKnownPlace(catalog: Catalog) =
     KnownPlace(id, name, lat, lon, radiusM, kind, catalog.category(categoryId), catalog.subcategory(subcategoryId))
 
-private fun ActivityEntity.toBlock(catalog: Catalog): Block {
-    val category = catalog.category(categoryId)
+/** Null for "nothing known here". */
+private fun ActivityEntity.toBlock(catalog: Catalog): Block? {
+    val category = catalog.category(categoryId ?: return null)
     val subcategory = catalog.subcategory(subcategoryId)
     return Block(
         interval = Interval(startAt, endAt),
         category = category,
-        source = BlockSource.MANUAL,
-        label = note?.takeIf { it.isNotBlank() } ?: subcategory?.label ?: category.label,
+        source = source,
+        label = note?.takeIf { it.isNotBlank() } ?: label ?: subcategory?.label ?: category.label,
         activityId = id,
         subcategory = subcategory,
     )

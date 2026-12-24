@@ -1,6 +1,13 @@
 package com.sbhatla.fourkw.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +39,10 @@ import androidx.compose.material3.TimeInput
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,31 +57,45 @@ import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sbhatla.fourkw.domain.BlockSource
 import com.sbhatla.fourkw.domain.Builtin
 import com.sbhatla.fourkw.domain.DayView
 import com.sbhatla.fourkw.domain.GapInfo
+import com.sbhatla.fourkw.domain.Interval
+import com.sbhatla.fourkw.domain.MINUTE
 import com.sbhatla.fourkw.domain.RuledDay
 import com.sbhatla.fourkw.domain.Slice
 import com.sbhatla.fourkw.domain.SliceKind
 import com.sbhatla.fourkw.util.Format
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.abs
+import kotlin.math.floor
 
 private val RowHeight = 14.dp
 private val RulerWidth = 28.dp
@@ -107,6 +132,8 @@ internal fun RuledDayView(
     phoneColor: Color,
     onAnswer: (GapInfo) -> Unit,
     onEdit: (EditTarget) -> Unit,
+    /** Moves a stretch of the day to new times, keeping what it is. */
+    onAdjust: (EditTarget, Interval) -> Unit,
     /** Null goes back to the first unlock. */
     onSetWake: (Long?) -> Unit,
     modifier: Modifier = Modifier,
@@ -165,6 +192,45 @@ internal fun RuledDayView(
 
     var selected by remember(day.date) { mutableStateOf<Run?>(null) }
     val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val retime = remember(day.date) { Retimer() }
+    // Plain fields, read only by gestures and drawing: updating them never recomposes.
+    retime.ruler = remember(day, wholeDay, slices, runs, firstIndex, rowCount, density) {
+        val shown = RuledDay.shown(day, wholeDay)
+        val anchors = buildList {
+            day.life.forEach { add(it.interval.start); add(it.interval.end) }
+            day.phoneSessions.forEach { add(it.start); add(it.end) }
+            add(day.observedUntil)
+        }.distinct().sorted().toLongArray()
+        with(density) {
+            Ruler(
+                base = day.window.start + firstIndex * RuledDay.SLICE_MS,
+                top = KeyHeight.toPx(),
+                row = RowHeight.toPx(),
+                rows = rowCount,
+                lo = maxOf(shown.start, day.observedFrom),
+                hi = shown.end,
+                anchors = anchors,
+                slices = slices,
+                runs = runs,
+            )
+        }
+    }
+    // Derived, so a drag (which changes the times on every step) only redraws; this view recomposes on entering and leaving.
+    val editing by remember(retime) { derivedStateOf { retime.session != null } }
+    val retimeColor by remember(retime) { derivedStateOf { retime.session?.target?.block?.color ?: Ink.Text } }
+    var pickingEdge by remember(day.date) { mutableStateOf<Edge?>(null) }
+    BackHandler(enabled = editing) { retime.session = null }
+    pickingEdge?.let { edge ->
+        retime.session?.let { s ->
+            EdgeTimeDialog(edge, if (edge == Edge.START) s.start else s.end, day, zone, onDismiss = { pickingEdge = null }, onSet = {
+                retime.setEdge(edge, it)
+                pickingEdge = null
+            })
+        }
+    }
+    val tagMeasurer = rememberTextMeasurer()
 
     LaunchedEffect(day.date) {
         val max = snapshotFlow { scroll.maxValue }.first { it in 1 until Int.MAX_VALUE }
@@ -183,30 +249,414 @@ internal fun RuledDayView(
 
     Box(modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().verticalScroll(scroll)) {
-            Box(Modifier.fillMaxWidth().height(KeyHeight + RowHeight * rowCount + BottomRoom)) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(KeyHeight + RowHeight * rowCount + BottomRoom)
+                    .retimeGestures(retime, scroll, scope, onStart = {
+                        selected = null
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }, onStep = { haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }),
+            ) {
                 LinesKey(day, zone, phoneColor, onEditWake = { editingWake = true })
                 Canvas(Modifier.fillMaxSize().graphicsLayer()) {
                     drawDay(day, slices, runs, labels, hourLabels, nowLabel, minuteOfRow, firstIndex, selected, phoneColor)
                 }
+                Canvas(Modifier.fillMaxSize()) {
+                    retime.session?.let { drawRetime(it, retime.ruler, retimeColor, tagMeasurer, zone) }
+                }
                 runs.forEachIndexed { i, run ->
                     val description = descriptions[i]
+                    val retimeLabel = if (run.head.kind == SliceKind.LIFE) "Change the times" else "Add an entry here"
                     Box(
                         Modifier
                             .offset(y = KeyHeight + RowHeight * run.first)
                             .fillMaxWidth()
                             .height(RowHeight * (run.last - run.first + 1))
-                            .clickable(role = Role.Button) {
+                            .clickable(enabled = !editing, role = Role.Button) {
                                 if (run.head.kind == SliceKind.PENDING) onAnswer(run.head.gap!!) else selected = if (selected === run) null else run
                             }
-                            .semantics { contentDescription = description },
+                            .semantics {
+                                contentDescription = description
+                                customActions = listOf(CustomAccessibilityAction(retimeLabel) { retime.startFor(run) })
+                            },
                     )
                 }
             }
         }
-        selected?.let { run ->
-            RunDetail(run.head, onEdit = onEdit, onClose = { selected = null }, modifier = Modifier.align(Alignment.BottomCenter))
+        if (editing) {
+            RetimePanel(
+                retime,
+                onPickTime = { pickingEdge = it },
+                onDone = { s ->
+                    retime.session = null
+                    val chosen = Interval(s.start, s.end)
+                    when {
+                        s.target == null -> onEdit(EditTarget(chosen, null))
+                        chosen != s.target.interval -> onAdjust(s.target, chosen)
+                    }
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        } else {
+            selected?.let { run ->
+                RunDetail(
+                    run.head,
+                    onEdit = onEdit,
+                    onRetime = {
+                        selected = null
+                        retime.startFor(run)
+                    },
+                    onClose = { selected = null },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
         }
     }
+}
+
+/** Shortest stretch an edit leaves, and the grid ends snap to. */
+private const val STEP_MS = 5 * MINUTE
+
+/** An end within this of something observed (an unlock, another stretch's edge, now) lands exactly on it. */
+private const val MAGNET_MS = 3 * MINUTE
+
+/** A new entry starts this long, before any dragging. */
+private const val NEW_MS = 15 * MINUTE
+
+/** How far from an end a touch still picks it up while re-timing. */
+private val HandleReach = 22.dp
+
+/** Space the re-timing panel takes at the bottom of the day; dragging into it scrolls the day on. */
+private val PanelReserve = 150.dp
+
+/** Dragging within this of the top of the day scrolls it back. */
+private val ScrollZone = 48.dp
+
+internal enum class Edge { START, END }
+
+/** A stretch being re-timed; [target] is what it was (null for a new entry). */
+private data class Retime(val target: EditTarget?, val start: Long, val end: Long)
+
+/** The day's lines as a time scale: row [rows] lines from [base], each [row] px tall, starting [top] px down. */
+private class Ruler(
+    val base: Long,
+    val top: Float,
+    val row: Float,
+    val rows: Int,
+    /** Edits stay within the shown, observed part of the day. */
+    val lo: Long,
+    val hi: Long,
+    /** Observed edges an end snaps to, in time order. */
+    val anchors: LongArray,
+    val slices: List<Slice>,
+    val runs: List<Run>,
+) {
+    fun timeAt(y: Float): Long = base + ((y - top) / row * RuledDay.SLICE_MS).toLong()
+
+    fun rowOf(t: Long): Int = Math.floorDiv(t - base, RuledDay.SLICE_MS).toInt()
+
+    fun centreY(row: Int): Float = top + row * this.row + this.row / 2
+
+    /** Where on its line a moment falls, 0 at the line's start and 1 at its end. */
+    fun fraction(t: Long, row: Int): Float = ((t - base - row * RuledDay.SLICE_MS).toFloat() / RuledDay.SLICE_MS).coerceIn(0f, 1f)
+
+    /** The line an edge is drawn on: an end on a quarter hour closes the line before it. */
+    fun rowOfEdge(edge: Edge, t: Long): Int = if (edge == Edge.END) rowOf(t - 1) else rowOf(t)
+
+    fun snap(t: Long): Long {
+        val i = anchors.binarySearch(t).let { if (it >= 0) it else -it - 1 }
+        val near = listOfNotNull(anchors.getOrNull(i - 1), anchors.getOrNull(i)).minByOrNull { abs(it - t) }
+        val snapped = if (near != null && abs(near - t) <= MAGNET_MS) near else Math.round(t.toDouble() / STEP_MS) * STEP_MS
+        return snapped.coerceIn(lo, hi)
+    }
+}
+
+/** One drag: an end moved by the finger's travel, or, for a new entry, the span from [anchor] to the finger. */
+private class Grab(val edge: Edge, val pressY: Float, val pressAt: Long, val edgeAt: Long, val anchor: Long?) {
+    var moved = false
+}
+
+/** Re-timing state: the stretch being edited, and the scale it is edited on. */
+@Stable
+private class Retimer {
+    var session by mutableStateOf<Retime?>(null)
+    lateinit var ruler: Ruler
+
+    /** A long press on the day: a coloured stretch is picked up by its nearer end; anywhere else starts a new entry. */
+    fun begin(y: Float): Grab? {
+        val r = ruler
+        val index = floor((y - r.top) / r.row).toInt()
+        if (index !in r.slices.indices || r.hi - r.lo < STEP_MS) return null
+        val t = r.timeAt(y).coerceIn(r.lo, r.hi)
+        val head = r.runs.first { index in it.first..it.last }.head
+        return if (head.kind == SliceKind.LIFE) {
+            val extent = head.run
+            session = Retime(EditTarget(extent, head.block), extent.start, extent.end)
+            val edge = if (t - extent.start <= extent.end - t) Edge.START else Edge.END
+            Grab(edge, y, t, if (edge == Edge.START) extent.start else extent.end, anchor = null)
+        } else {
+            val anchor = (Math.floorDiv(t, STEP_MS) * STEP_MS).coerceIn(r.lo, r.hi - STEP_MS)
+            val end = (anchor + NEW_MS).coerceAtMost(r.hi)
+            session = Retime(null, anchor, end)
+            Grab(Edge.END, y, t, end, anchor)
+        }
+    }
+
+    /** Picks up an end of the current stretch when the touch is near it; otherwise null. */
+    fun grabEnd(x: Float, y: Float, columns: Columns, reach: Float): Grab? {
+        val s = session ?: return null
+        val r = ruler
+        val startRow = r.rowOfEdge(Edge.START, s.start)
+        val endRow = r.rowOfEdge(Edge.END, s.end)
+        val dStart = abs(y - r.centreY(startRow))
+        val dEnd = abs(y - r.centreY(endRow))
+        if (minOf(dStart, dEnd) > reach) return null
+        val edge = when {
+            startRow != endRow -> if (dStart < dEnd) Edge.START else Edge.END
+            // Both ends on one line: the nearer one across.
+            else -> {
+                val xs = columns.lineLeft + columns.lineSpan * r.fraction(s.start, startRow)
+                val xe = columns.lineLeft + columns.lineSpan * r.fraction(s.end, endRow)
+                if (abs(x - xs) <= abs(x - xe)) Edge.START else Edge.END
+            }
+        }
+        return Grab(edge, y, r.timeAt(y), if (edge == Edge.START) s.start else s.end, anchor = null).also { it.moved = true }
+    }
+
+    /** Follows the finger at [y]; true when the stretch changed (one snap step). */
+    fun move(grab: Grab, y: Float, slop: Float): Boolean {
+        val s = session ?: return false
+        val r = ruler
+        if (!grab.moved && abs(y - grab.pressY) < slop) return false
+        grab.moved = true
+        val t = r.timeAt(y)
+        val anchor = grab.anchor
+        val next = if (anchor != null) {
+            val f = r.snap(t)
+            if (f >= anchor) s.copy(start = anchor, end = maxOf(f, anchor + STEP_MS).coerceAtMost(r.hi))
+            else s.copy(start = minOf(f, anchor - STEP_MS).coerceAtLeast(r.lo), end = anchor)
+        } else {
+            val f = r.snap(grab.edgeAt + (t - grab.pressAt))
+            if (grab.edge == Edge.START) s.copy(start = minOf(f, s.end - STEP_MS)) else s.copy(end = maxOf(f, s.start + STEP_MS))
+        }
+        if (next == s) return false
+        session = next
+        return true
+    }
+
+    /** An exact time typed for one end; the other end stays, at least one step away. */
+    fun setEdge(edge: Edge, at: Long) {
+        val s = session ?: return
+        val r = ruler
+        session = if (edge == Edge.START) s.copy(start = at.coerceIn(r.lo, s.end - STEP_MS)) else s.copy(end = at.coerceIn(s.start + STEP_MS, r.hi))
+    }
+
+    /** Re-timing without a drag (from the detail panel or a screen reader): the whole run, ready to change. */
+    fun startFor(run: Run): Boolean {
+        val r = ruler
+        val head = run.head
+        session = if (head.kind == SliceKind.LIFE) {
+            Retime(EditTarget(head.run, head.block), head.run.start, head.run.end)
+        } else {
+            val start = maxOf(head.run.start, r.lo)
+            val end = minOf(head.run.end, r.hi)
+            if (end - start < STEP_MS) return false
+            Retime(null, start, end)
+        }
+        return true
+    }
+}
+
+/** Horizontal layout of the day, shared by drawing and touch. */
+private class Columns(width: Float, density: Density) {
+    val lineLeft: Float
+    val lineRight: Float
+    val labelLeft: Float
+    val phoneLeft: Float
+    val lineSpan: Float get() = lineRight - lineLeft
+
+    init {
+        with(density) {
+            val gutter = Gutter.toPx()
+            val gap = ColumnGap.toPx()
+            lineLeft = gutter + RulerWidth.toPx() + gap
+            phoneLeft = width - gutter - PhoneWidth.toPx()
+            labelLeft = phoneLeft - gap - LabelWidth.toPx()
+            lineRight = labelLeft - gap
+        }
+    }
+}
+
+/**
+ * Long press picks up a stretch (or starts a new one) and the same finger drags it; once re-timing,
+ * a plain drag near either end moves that end. Dragging near the top or the panel scrolls the day.
+ */
+private fun Modifier.retimeGestures(
+    retime: Retimer,
+    scroll: ScrollState,
+    scope: CoroutineScope,
+    onStart: () -> Unit,
+    onStep: () -> Unit,
+): Modifier = pointerInput(retime) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val columns = Columns(size.width.toFloat(), this)
+        var grab = retime.grabEnd(down.position.x, down.position.y, columns, HandleReach.toPx())
+        var pointer = down.id
+        if (grab != null) {
+            down.consume()
+        } else {
+            val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+            grab = retime.begin(press.position.y) ?: return@awaitEachGesture
+            pointer = press.id
+            onStart()
+        }
+        val active = grab
+        var viewportY = down.position.y - scroll.value
+        val slop = viewConfiguration.touchSlop
+        val top = ScrollZone.toPx()
+        val bottomReserve = PanelReserve.toPx()
+        val maxStep = 18.dp.toPx()
+        // Holding a finger near an edge keeps the day moving; the stretch follows the content under it.
+        val autoscroll = scope.launch {
+            while (true) {
+                withFrameNanos { }
+                val bottom = scroll.viewportSize - bottomReserve
+                val step = when {
+                    viewportY < top -> -maxStep * ((top - viewportY) / top).coerceIn(0f, 1f)
+                    viewportY > bottom -> maxStep * ((viewportY - bottom) / top).coerceIn(0f, 1f)
+                    else -> 0f
+                }
+                if (step != 0f && scroll.scrollBy(step) != 0f && retime.move(active, viewportY + scroll.value, slop)) onStep()
+            }
+        }
+        try {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == pointer } ?: break
+                change.consume()
+                if (!change.pressed) break
+                viewportY = change.position.y - scroll.value
+                if (retime.move(active, change.position.y, slop)) onStep()
+            }
+        } finally {
+            autoscroll.cancel()
+        }
+    }
+}
+
+/** The stretch being re-timed, bright over the dimmed day, with a mark and a time at each end. */
+private fun DrawScope.drawRetime(s: Retime, r: Ruler, color: Color, measurer: TextMeasurer, zone: ZoneId) {
+    val columns = Columns(size.width, this)
+    drawRect(Ink.Ground.copy(alpha = 0.72f), Offset(0f, r.top), Size(size.width, r.rows * r.row))
+
+    val startRow = r.rowOfEdge(Edge.START, s.start)
+    val endRow = r.rowOfEdge(Edge.END, s.end)
+    val cap = 1.5.dp.toPx()
+    for (row in startRow..endRow) {
+        val x0 = columns.lineLeft + columns.lineSpan * r.fraction(s.start, row)
+        val x1 = columns.lineLeft + columns.lineSpan * r.fraction(s.end, row)
+        if (x1 - x0 > 2 * cap) drawLine(color, Offset(x0 + cap, r.centreY(row)), Offset(x1 - cap, r.centreY(row)), 3.dp.toPx(), StrokeCap.Round)
+    }
+
+    // Each end: a tick at its exact minute, a knob outside the stretch, and its time in the label column.
+    fun mark(edge: Edge, t: Long, row: Int) {
+        val x = columns.lineLeft + columns.lineSpan * r.fraction(t, row)
+        val cy = r.centreY(row)
+        val half = 6.dp.toPx()
+        drawLine(Ink.Text, Offset(x, cy - half), Offset(x, cy + half), 1.5.dp.toPx())
+        drawCircle(Ink.Text, 3.5.dp.toPx(), Offset(x, if (edge == Edge.START) cy - half else cy + half))
+    }
+    mark(Edge.START, s.start, startRow)
+    mark(Edge.END, s.end, endRow)
+
+    val style = Mono.Tiny.copy(color = Ink.Text)
+    fun tag(text: String, row: Int) {
+        val layout = measurer.measure(text, style)
+        val cy = r.centreY(row)
+        drawRect(Ink.Ground, Offset(columns.labelLeft - 2.dp.toPx(), cy - r.row / 2), Size(columns.phoneLeft - columns.labelLeft, r.row))
+        drawText(layout, topLeft = Offset(columns.labelLeft, cy - layout.size.height / 2f))
+    }
+    if (startRow == endRow) {
+        tag("${Format.time(s.start, zone)}–${Format.time(s.end, zone)}", startRow)
+    } else {
+        tag("FROM ${Format.time(s.start, zone)}", startRow)
+        tag("TO ${Format.time(s.end, zone)}", endRow)
+    }
+}
+
+/** While re-timing: what is being moved, its exact times (tap one to type it), and the way out. */
+@Composable
+private fun RetimePanel(retime: Retimer, onPickTime: (Edge) -> Unit, onDone: (Retime) -> Unit, modifier: Modifier) {
+    val s = retime.session ?: return
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = Gutter, vertical = 10.dp)
+            .background(Ink.Surface2, RoundedCornerShape(2.dp))
+            .border(1.dp, Ink.Outline, RoundedCornerShape(2.dp))
+            .padding(start = 14.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                s.target?.block?.label ?: if (s.target == null) "New entry" else "Unknown",
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.titleSmall,
+                color = Ink.Text,
+            )
+            IconButton(onClick = { retime.session = null }) { Icon(Icons.Filled.Close, contentDescription = "Cancel", tint = Ink.Text2) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TimeChip(Format.time(s.start), "Change the start time") { onPickTime(Edge.START) }
+            Text("–", Modifier.padding(horizontal = 4.dp), style = Mono.Small, color = Ink.Text3)
+            TimeChip(Format.time(s.end), "Change the end time") { onPickTime(Edge.END) }
+            Text(Format.duration(s.end - s.start), Modifier.padding(start = 10.dp), style = Mono.Small, color = Ink.Text2)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Drag either end, or tap a time", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = Ink.Text2)
+            TextButton(onClick = { onDone(s) }) { Text(if (s.target == null) "Next" else "Save") }
+        }
+    }
+}
+
+@Composable
+private fun TimeChip(text: String, actionLabel: String, onClick: () -> Unit) {
+    Box(
+        Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = actionLabel, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            Modifier.border(1.dp, Ink.Outline, RoundedCornerShape(2.dp)).padding(horizontal = 8.dp, vertical = 5.dp),
+            style = Mono.Small,
+            color = Ink.Text,
+        )
+    }
+}
+
+/** Types one end's exact time; read inside this reporting day, like the wake-up time. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EdgeTimeDialog(edge: Edge, at: Long, day: DayView, zone: ZoneId, onDismiss: () -> Unit, onSet: (Long) -> Unit) {
+    val current = Instant.ofEpochMilli(at).atZone(zone)
+    val state = rememberTimePickerState(current.hour, current.minute, is24Hour = Format.hour24)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Ink.Surface2,
+        title = { Text(if (edge == Edge.START) "Started at" else "Ended at") },
+        text = { TimeInput(state) },
+        confirmButton = { TextButton(onClick = { onSet(timeInDay(day, zone, state.hour, state.minute)) }) { Text("Set") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** A clock time inside the reporting day: after midnight counts as the next morning. */
+private fun timeInDay(day: DayView, zone: ZoneId, hour: Int, minute: Int): Long {
+    val dayStart = Instant.ofEpochMilli(day.window.start).atZone(zone)
+    var picked = dayStart.toLocalDate().atTime(hour, minute).atZone(zone)
+    if (picked.isBefore(dayStart)) picked = picked.plusDays(1)
+    return picked.toInstant().toEpochMilli()
 }
 
 private fun DrawScope.drawDay(
@@ -224,13 +674,13 @@ private fun DrawScope.drawDay(
     val rowPx = RowHeight.toPx()
     val top = KeyHeight.toPx()
     val gutter = Gutter.toPx()
-    val gap = ColumnGap.toPx()
     val rulerRight = gutter + RulerWidth.toPx()
-    val lineLeft = rulerRight + gap
-    val phoneLeft = size.width - gutter - PhoneWidth.toPx()
-    val labelLeft = phoneLeft - gap - LabelWidth.toPx()
-    val lineRight = labelLeft - gap
-    val lineSpan = lineRight - lineLeft
+    val columns = Columns(size.width, this)
+    val lineLeft = columns.lineLeft
+    val phoneLeft = columns.phoneLeft
+    val labelLeft = columns.labelLeft
+    val lineRight = columns.lineRight
+    val lineSpan = columns.lineSpan
     val rows = minuteOfRow.size
 
     // Ruler: a spine, a fine tick per quarter hour, longer each hour and longest every two, every hour labelled.
@@ -405,12 +855,7 @@ private fun WakeDialog(day: DayView, zone: ZoneId, onDismiss: () -> Unit, onSet:
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                val dayStart = Instant.ofEpochMilli(day.window.start).atZone(zone)
-                var picked = dayStart.toLocalDate().atTime(state.hour, state.minute).atZone(zone)
-                if (picked.isBefore(dayStart)) picked = picked.plusDays(1)
-                onSet(picked.toInstant().toEpochMilli())
-            }) { Text("Save") }
+            TextButton(onClick = { onSet(timeInDay(day, zone, state.hour, state.minute)) }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
@@ -418,7 +863,7 @@ private fun WakeDialog(day: DayView, zone: ZoneId, onDismiss: () -> Unit, onSet:
 
 /** What a run is and where it came from, pinned above the bottom of the day so nothing below moves. */
 @Composable
-private fun RunDetail(head: Slice, onEdit: (EditTarget) -> Unit, onClose: () -> Unit, modifier: Modifier) {
+private fun RunDetail(head: Slice, onEdit: (EditTarget) -> Unit, onRetime: () -> Unit, onClose: () -> Unit, modifier: Modifier) {
     val block = head.block
     val source = when (block?.source) {
         BlockSource.MANUAL -> "Entered by you"
@@ -453,6 +898,7 @@ private fun RunDetail(head: Slice, onEdit: (EditTarget) -> Unit, onClose: () -> 
                 BlockSource.MANUAL -> "Edit"
                 else -> "Correct"
             }
+            TextButton(onClick = onRetime) { Text("Times") }
             TextButton(onClick = { onEdit(EditTarget(head.run, block)) }) { Text(action) }
         }
     }

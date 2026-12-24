@@ -46,7 +46,7 @@ class CalendarTest {
             config = config,
             now = now,
             coverageStart = start,
-            layers = layers(now, signals, manual),
+            source = layers(now, signals, manual),
             wakeOverrides = emptyMap(),
         )
 

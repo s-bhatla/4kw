@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sbhatla.fourkw.app
+import com.sbhatla.fourkw.domain.Block
 import com.sbhatla.fourkw.domain.CalendarView
 import com.sbhatla.fourkw.domain.Catalog
 import com.sbhatla.fourkw.domain.Category
@@ -125,8 +126,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissGap(gapId: Long) = launchThenSyncNotification { repository.dismissGap(gapId) }
 
     fun relabel(interval: Interval, category: Category, subcategory: Subcategory?, note: String?) = viewModelScope.launch {
-        repository.addActivity(interval, category, subcategory, note)
+        repository.paint(interval, category, subcategory, note)
     }
+
+    /** Moves a stretch of the day to new times, keeping what it is. */
+    fun adjust(from: Interval, to: Interval, block: Block) = viewModelScope.launch { repository.adjust(from, to, block) }
+
+    /** Nothing is known about [interval]: whatever was there, entered or inferred, gives way to unknown. */
+    fun clear(interval: Interval) = viewModelScope.launch { repository.paint(interval, null, null, null) }
 
     fun deleteActivity(id: Long) = viewModelScope.launch { repository.deleteActivity(id) }
 

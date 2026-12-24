@@ -73,11 +73,37 @@ class MigrationTest {
             InstrumentationRegistry.getInstrumentation().targetContext,
             AppDatabase::class.java,
             DB,
-        ).addCallback(AppDatabase.SeedBuiltins).build()
+        ).addMigrations(AppDatabase.MIGRATION_4_5).addCallback(AppDatabase.SeedBuiltins).build()
         kotlinx.coroutines.runBlocking {
             assertEquals(Builtin.CATEGORIES.map { it.id }.toSet(), db.catalog().categories().map { it.id }.toSet())
             assertEquals(Builtin.SUBCATEGORIES.size, db.catalog().subcategories().size)
         }
+        db.close()
+    }
+
+    @Test
+    fun entriesKeepEverythingAndBecomeTheOwnersOwn() {
+        helper.createDatabase(DB, 4).use { db ->
+            db.execSQL(
+                "INSERT INTO activities (categoryId, subcategoryId, startAt, endAt, note, gapId, createdAt) VALUES ('health', 'gym', 1000, 2000, 'legs', 7, 5)",
+            )
+        }
+        val db = helper.runMigrationsAndValidate(DB, 5, true, AppDatabase.MIGRATION_4_5)
+        db.query("SELECT categoryId, subcategoryId, startAt, endAt, note, gapId, createdAt, source, label FROM activities").use { c ->
+            c.moveToFirst()
+            assertEquals("health", c.getString(0))
+            assertEquals("gym", c.getString(1))
+            assertEquals(1000L, c.getLong(2))
+            assertEquals(2000L, c.getLong(3))
+            assertEquals("legs", c.getString(4))
+            assertEquals(7L, c.getLong(5))
+            assertEquals(5L, c.getLong(6))
+            assertEquals("MANUAL", c.getString(7))
+            assertEquals(true, c.isNull(8))
+        }
+        // "Nothing known here" entries have no category.
+        db.execSQL("INSERT INTO activities (categoryId, startAt, endAt, createdAt) VALUES (NULL, 3000, 4000, 6)")
+        db.execSQL("INSERT INTO stored_days (date, firstUnlockAt, storedAt) VALUES ('2026-12-20', NULL, 1)")
         db.close()
     }
 

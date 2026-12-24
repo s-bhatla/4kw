@@ -23,6 +23,8 @@ Named after Oliver Burkeman's *Four Thousand Weeks*. It is not a screen-time or 
 - Sleep is assumed from overnight idle time. Time at saved places, out of home, or far from home (vacation) becomes its own slot and never prompts.
 - With Usage access granted, Android's usage record supplies exact unlock times (including history the unlock broadcast missed) and which app was in front; phone time in YouTube or Instagram is filed under Screen time with that subcategory automatically.
 - Reporting days run 04:00 to 04:00, but the timeline shows the waking hours: from waking up (the end of the night's sleep, else the first unlock; correctable per day) to falling asleep. Sleep is recorded and stays out of view unless "Show the whole day" is on.
+- Today and yesterday are worked out from what the phone observed. Older days are stored as their timeline and no longer change when places or rules do.
+- Any stretch of any day can be corrected. Long-press a coloured stretch to drag its start or end (times can also be typed). Long-press empty time to log something that wasn't recorded. Time given up by a shortened stretch becomes unknown; it is never filled with a guess.
 
 ## Capabilities and Constraints
 - Kotlin, Jetpack Compose, Material 3, Room; Android Gradle plugin 8.13, compileSdk 36.

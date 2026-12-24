@@ -160,6 +160,7 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             phoneColor = catalog.category(Builtin.SCREEN).color,
             onAnswer = { answering = it },
             onEdit = { editing = it },
+            onAdjust = { target, to -> target.block?.let { viewModel.adjust(target.interval, to, it) } },
             onSetWake = { at -> viewModel.setWake(current.date, at) },
         )
     }
@@ -175,6 +176,10 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             },
             onDelete = {
                 target.block?.activityId?.let(viewModel::deleteActivity)
+                editing = null
+            },
+            onClear = {
+                viewModel.clear(target.interval)
                 editing = null
             },
         )
@@ -431,6 +436,8 @@ private fun EditSheet(
     onDismiss: () -> Unit,
     onRelabel: (Category, Subcategory?) -> Unit,
     onDelete: () -> Unit,
+    /** Says nothing is known about this time. */
+    onClear: () -> Unit,
 ) {
     var choice by remember(target) { mutableStateOf<Category?>(null) }
     var subChoice by remember(target) { mutableStateOf<Subcategory?>(null) }
@@ -443,7 +450,11 @@ private fun EditSheet(
                 subChoice = s
             })
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                if (target.block?.source == BlockSource.MANUAL) TextButton(onClick = onDelete) { Text("Remove entry") }
+                when (target.block?.source) {
+                    null -> Unit
+                    BlockSource.MANUAL -> TextButton(onClick = onDelete) { Text("Remove entry") }
+                    else -> TextButton(onClick = onClear) { Text("Mark unknown") }
+                }
                 Button(onClick = { choice?.let { onRelabel(it, subChoice) } }, enabled = choice != null) { Text("Save") }
             }
         }

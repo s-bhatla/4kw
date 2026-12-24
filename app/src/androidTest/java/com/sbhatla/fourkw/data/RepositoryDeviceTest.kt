@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.sbhatla.fourkw.domain.BlockSource
 import com.sbhatla.fourkw.domain.Builtin
 import com.sbhatla.fourkw.domain.Shades
 import com.sbhatla.fourkw.domain.Fix
@@ -258,6 +259,109 @@ class RepositoryDeviceTest {
         assertEquals(at(10, 15), repository.observeDay(date).first().waking.start)
         repository.setWake(date, null)
         assertEquals(at(10, 30), repository.observeDay(date).first().waking.start)
+    }
+
+    /** Yesterday is still inferred (live); its afternoon is already in the past. */
+    private fun yesterday(hour: Int, minute: Int = 0): Long =
+        repository.today().minusDays(1).atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
+
+    private suspend fun yesterdayView() = repository.observeDay(repository.today().minusDays(1)).first()
+
+    @Test
+    fun aSettledDayIsStoredAndLaterPlacesNoLongerReshapeIt() = runBlocking {
+        repository.recordPhoneEvent(PhoneEventType.TRACKING_STARTED, at(13))
+        repository.recordPhoneEvent(PhoneEventType.UNLOCK, at(13, 1))
+        repository.recordPhoneEvent(PhoneEventType.SCREEN_OFF, at(14))
+        val stored = repository.observeDay(date).first()
+        val phone = stored.life.single()
+        assertEquals(BlockSource.PHONE, phone.source)
+        assertEquals(Interval(at(13, 1), at(14)), phone.interval)
+
+        // A place added afterwards, with fixes that would have made 14:00–16:00 a gym visit.
+        repository.addPlace(gym)
+        repository.recordFixes(listOf(Fix(at(14), gym.lat, gym.lon, 20f), Fix(at(15), gym.lat, gym.lon, 20f), Fix(at(16), gym.lat, gym.lon, 20f)))
+        assertEquals(stored.life, repository.observeDay(date).first().life)
+        // The phone lane still comes from what was observed.
+        assertEquals(listOf(Interval(at(13, 1), at(14))), repository.observeDay(date).first().phoneSessions)
+    }
+
+    @Test
+    fun aStoredDayKeepsTheNightsSleepThatEndedTheNextMorning() = runBlocking {
+        repository.recordPhoneEvent(PhoneEventType.TRACKING_STARTED, at(13))
+        repository.recordPhoneEvent(PhoneEventType.UNLOCK, at(13, 1))
+        repository.recordPhoneEvent(PhoneEventType.SCREEN_OFF, at(23, 15))
+        repository.recordPhoneEvent(PhoneEventType.UNLOCK, at(7, 30, dayOffset = 1))
+        val day = repository.observeDay(date).first()
+        val sleep = day.life.last()
+        assertEquals(Cat.SLEEP, sleep.category)
+        assertEquals(at(23, 15), sleep.interval.start)
+        assertEquals(day.window.end, sleep.interval.end)
+        assertEquals(at(23, 15), day.waking.end)
+    }
+
+    @Test
+    fun anythingInAStoredDayCanBeRetimed() = runBlocking {
+        repository.recordPhoneEvent(PhoneEventType.TRACKING_STARTED, at(13))
+        repository.recordPhoneEvent(PhoneEventType.UNLOCK, at(13, 1))
+        repository.recordPhoneEvent(PhoneEventType.SCREEN_OFF, at(14))
+        val phone = repository.observeDay(date).first().life.single()
+
+        repository.adjust(phone.interval, Interval(at(13, 30), at(14, 20)), phone)
+        val life = repository.observeDay(date).first().life
+        assertEquals(listOf(Interval(at(13, 30), at(14, 20))), life.map { it.interval })
+        assertEquals(Cat.SCREEN, life.single().category)
+        assertEquals(BlockSource.MANUAL, life.single().source)
+    }
+
+    @Test
+    fun aNewerEntryWinsWhereItOverlapsAnOlderOne() = runBlocking {
+        repository.recordPhoneEvent(PhoneEventType.TRACKING_STARTED, yesterday(13))
+        repository.paint(Interval(yesterday(14), yesterday(16)), Cat.HOBBY, null, null)
+        repository.paint(Interval(yesterday(14), yesterday(15)), Cat.SOCIAL, null, null)
+        assertEquals(
+            listOf(Interval(yesterday(14), yesterday(15)) to Cat.SOCIAL, Interval(yesterday(15), yesterday(16)) to Cat.HOBBY),
+            yesterdayView().life.map { it.interval to it.category },
+        )
+        // Relabelling the same stretch replaces it rather than hiding under it.
+        repository.paint(Interval(yesterday(15), yesterday(16)), Cat.ERRANDS, null, null)
+        assertEquals(Cat.ERRANDS, yesterdayView().life.last().category)
+    }
+
+    @Test
+    fun shrinkingInferredTimeLeavesUnknownButShrinkingAnEntryShowsWhatWasObserved() = runBlocking {
+        repository.recordPhoneEvent(PhoneEventType.TRACKING_STARTED, yesterday(13))
+        repository.recordPhoneEvent(PhoneEventType.UNLOCK, yesterday(13, 1))
+        repository.recordPhoneEvent(PhoneEventType.SCREEN_OFF, yesterday(14))
+        val phone = yesterdayView().life.single()
+
+        repository.adjust(phone.interval, Interval(yesterday(13, 30), yesterday(14)), phone)
+        assertEquals(listOf(Interval(yesterday(13, 30), yesterday(14))), yesterdayView().life.map { it.interval })
+
+        // An entry of the owner's gives way to what was observed underneath it.
+        repository.paint(Interval(yesterday(13, 30), yesterday(14)), Cat.WORK, null, null)
+        val work = yesterdayView().life.single()
+        repository.adjust(work.interval, Interval(yesterday(13, 45), yesterday(14)), work)
+        assertEquals(
+            listOf(Interval(yesterday(13, 30), yesterday(13, 45)) to BlockSource.PHONE, Interval(yesterday(13, 45), yesterday(14)) to BlockSource.MANUAL),
+            yesterdayView().life.map { it.interval to it.source },
+        )
+    }
+
+    @Test
+    fun answeringAQuestionKeepsWhatWasAlreadyEnteredInsideIt() = runBlocking {
+        repository.recordPhoneEvent(PhoneEventType.TRACKING_STARTED, at(13))
+        repository.recordPhoneEvent(PhoneEventType.UNLOCK, at(13, 1))
+        idle(at(14), at(16))
+        val gap = repository.observePendingGaps().first().single()
+        repository.paint(Interval(at(14), at(15)), Cat.HEALTH, Sub.GYM, null)
+
+        repository.fillGap(gap.id, Cat.HOBBY, null, null)
+        // The unlock at 16:00 starts phone use after the question's time.
+        val life = repository.observeDay(date).first().life.filter { it.interval.start >= at(14) && it.interval.end <= at(16) }
+        assertEquals(
+            listOf(Interval(at(14), at(15)) to Cat.HEALTH, Interval(at(15), at(16)) to Cat.HOBBY),
+            life.map { it.interval to it.category },
+        )
     }
 
     private companion object {

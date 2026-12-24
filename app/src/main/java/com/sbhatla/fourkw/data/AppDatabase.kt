@@ -47,6 +47,28 @@ interface AppSessionDao {
 
     @Query("SELECT * FROM app_sessions WHERE startAt < :to AND endAt > :from ORDER BY startAt")
     fun observeOverlapping(from: Long, to: Long): Flow<List<AppSessionEntity>>
+
+    @Query("SELECT * FROM app_sessions WHERE startAt < :to AND endAt > :from ORDER BY startAt")
+    suspend fun overlapping(from: Long, to: Long): List<AppSessionEntity>
+}
+
+@Dao
+interface StoredDayDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(day: StoredDayEntity)
+
+    /** The latest stored day; ISO dates sort by date. */
+    @Query("SELECT MAX(date) FROM stored_days")
+    suspend fun latest(): String?
+
+    @Query("SELECT * FROM stored_days WHERE date = :date")
+    suspend fun get(date: String): StoredDayEntity?
+
+    @Query("SELECT * FROM stored_days WHERE date = :date")
+    fun observe(date: String): Flow<StoredDayEntity?>
+
+    @Query("SELECT * FROM stored_days")
+    fun observeAll(): Flow<List<StoredDayEntity>>
 }
 
 @Dao
@@ -123,11 +145,20 @@ interface ActivityDao {
     @Insert
     suspend fun insert(activity: ActivityEntity): Long
 
+    @Insert
+    suspend fun insertAll(activities: List<ActivityEntity>)
+
     @Query("SELECT * FROM activities WHERE id = :id")
     suspend fun get(id: Long): ActivityEntity?
 
     @Query("DELETE FROM activities WHERE id = :id")
     suspend fun delete(id: Long)
+
+    @Query("DELETE FROM activities WHERE id IN (:ids)")
+    suspend fun deleteAll(ids: List<Long>)
+
+    @Query("SELECT COUNT(*) FROM activities WHERE gapId = :gapId")
+    suspend fun countForGap(gapId: Long): Int
 
     @Query("SELECT * FROM activities WHERE startAt < :to AND endAt > :from ORDER BY startAt")
     suspend fun overlapping(from: Long, to: Long): List<ActivityEntity>
@@ -171,8 +202,9 @@ interface GapDao {
         CategoryEntity::class,
         SubcategoryEntity::class,
         WakeTimeEntity::class,
+        StoredDayEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -184,11 +216,12 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun appSessions(): AppSessionDao
     abstract fun catalog(): CatalogDao
     abstract fun wakeTimes(): WakeTimeDao
+    abstract fun storedDays(): StoredDayDao
 
     companion object {
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "4kw.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .addCallback(SeedBuiltins)
                 .build()
 
@@ -254,6 +287,33 @@ abstract class AppDatabase : RoomDatabase() {
                 )
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_subcategories_categoryId` ON `subcategories` (`categoryId`)")
                 db.execSQL("CREATE TABLE IF NOT EXISTS `wake_times` (`date` TEXT NOT NULL, `at` INTEGER NOT NULL, PRIMARY KEY(`date`))")
+            }
+        }
+
+        /**
+         * Entries become the stored timeline: they may say "nothing known here" (no category), and carry
+         * where they came from and an inferred name. Every existing entry was entered by the owner.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `activities_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `categoryId` TEXT, " +
+                        "`subcategoryId` TEXT, `startAt` INTEGER NOT NULL, `endAt` INTEGER NOT NULL, `note` TEXT, `gapId` INTEGER, " +
+                        "`createdAt` INTEGER NOT NULL, `source` TEXT NOT NULL DEFAULT 'MANUAL', `label` TEXT)",
+                )
+                db.execSQL(
+                    "INSERT INTO `activities_new` (`id`, `categoryId`, `subcategoryId`, `startAt`, `endAt`, `note`, `gapId`, `createdAt`) " +
+                        "SELECT `id`, `categoryId`, `subcategoryId`, `startAt`, `endAt`, `note`, `gapId`, `createdAt` FROM `activities`",
+                )
+                db.execSQL("DROP TABLE `activities`")
+                db.execSQL("ALTER TABLE `activities_new` RENAME TO `activities`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_activities_startAt` ON `activities` (`startAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_activities_endAt` ON `activities` (`endAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_activities_gapId` ON `activities` (`gapId`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `stored_days` (`date` TEXT NOT NULL, `firstUnlockAt` INTEGER, `storedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`date`))",
+                )
             }
         }
     }
