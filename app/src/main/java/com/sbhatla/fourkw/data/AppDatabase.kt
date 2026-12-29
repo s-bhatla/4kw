@@ -191,6 +191,27 @@ interface GapDao {
     suspend fun setStatus(id: Long, status: GapStatus)
 }
 
+@Dao
+interface VacationDao {
+    @Query("SELECT * FROM vacations ORDER BY startAt")
+    fun observeAll(): Flow<List<VacationEntity>>
+
+    @Query("SELECT * FROM vacations ORDER BY startAt")
+    suspend fun all(): List<VacationEntity>
+
+    @Query("SELECT * FROM vacations WHERE endAt IS NULL LIMIT 1")
+    suspend fun current(): VacationEntity?
+
+    @Insert
+    suspend fun insert(vacation: VacationEntity): Long
+
+    @Query("UPDATE vacations SET endAt = :at WHERE id = :id")
+    suspend fun end(id: Long, at: Long)
+
+    @Query("UPDATE vacations SET askedHomeAt = :at WHERE id = :id")
+    suspend fun markAskedHome(id: Long, at: Long)
+}
+
 @Database(
     entities = [
         PhoneEventEntity::class,
@@ -203,8 +224,9 @@ interface GapDao {
         SubcategoryEntity::class,
         WakeTimeEntity::class,
         StoredDayEntity::class,
+        VacationEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -217,11 +239,12 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun catalog(): CatalogDao
     abstract fun wakeTimes(): WakeTimeDao
     abstract fun storedDays(): StoredDayDao
+    abstract fun vacations(): VacationDao
 
     companion object {
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "4kw.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .addCallback(SeedBuiltins)
                 .build()
 
@@ -313,6 +336,16 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS `stored_days` (`date` TEXT NOT NULL, `firstUnlockAt` INTEGER, `storedAt` INTEGER NOT NULL, " +
                         "PRIMARY KEY(`date`))",
+                )
+            }
+        }
+
+        /** Vacation mode, kept as the stretches it was on so turning it off never rewrites the days it covered. */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `vacations` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `startAt` INTEGER NOT NULL, " +
+                        "`endAt` INTEGER, `askedHomeAt` INTEGER)",
                 )
             }
         }

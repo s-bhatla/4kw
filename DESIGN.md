@@ -166,7 +166,7 @@ Each category has one colour, identical in the month cells, the ruled lines, the
 
 ## Layout
 
-A single scrolling column. The month header (56dp app bar row) and a Sunday-first 7-column grid of 38dp cells with 2dp gaps lead; a 16dp gutter holds both edges. Below the day header (date, 72dp ring, two-column legend) the ruled day runs: a 28dp ruler, an 8dp column gap, a 136dp label column, the line field, and a 4dp Phone column at the right edge. Each line occupies a 14dp row. Density is high and even; spacing steps are small (2, 3, 4, 6, 8, 10, 12, 14, 16, 20, 24dp). Touch targets keep a 48dp minimum height even when the visible mark is smaller.
+A single scrolling column. The month header (56dp app bar row) and a Sunday-first 7-column grid of 38dp cells with 2dp gaps lead; a 16dp gutter holds both edges. Below the day header (date, 72dp ring, legend) the ruled day runs: a 28dp ruler, an 8dp column gap, a 152dp label column, the line field, and a 4dp Phone column at the right edge. Each line occupies a 14dp row. Density is high and even; spacing steps are small (2, 3, 4, 6, 8, 10, 12, 14, 16, 20, 24dp). Touch targets keep a 48dp minimum height even when the visible mark is smaller.
 
 **Motion: the fold.** Scrolling the day collapses the month grid toward one 38dp row (the selected week), driven by the scroll itself; the fold toggle animates the same height. Nothing else animates beyond M3 defaults and pager scrolling.
 
@@ -186,25 +186,29 @@ Marks are near-square: 2dp corners on month cells, the run detail panel and the 
 - **Future:** 1dp hairline outline, no fill.
 - **Selected:** corner brackets for the day, or across the week row in week mode.
 
+### Vacation line
+- While vacation mode is on, a 48dp row sits between the month bar and the weekday letters: a 24dp × 3dp ruled line in the Vacation category colour (the owner's colour, so it matches the vacation lines in the day), "On vacation" in labelLarge Bright Ink, "SINCE" and the time (with the day when it began on an earlier day) in mono-small Text 2, and an "End" text button. Once he is seen back home it reads "Back home · SINCE 18:40" with "End vacation". It stays when the month folds.
+- Settings › Vacation: the "Vacation mode" switch row with an 8dp Vacation-colour dot after the title, then the far-away distance.
+
 ### Ruled day (signature)
 - Shows the waking hours: from waking up (the end of the morning's sleep, else the first unlock) to falling asleep. Sleep is recorded but not drawn; "Show the whole day" in Settings brings back the full 04:00–04:00 day.
-- A 40dp key row above the lines: "Woke" in Text 2 and the time in mono-small (Bright Ink once the owner has corrected it) with a 12dp edit icon, the whole group one touch target that opens a time-input dialog with "Use the first unlock" to undo; then the line legend and the Phone swatch.
+- A 40dp key row above the lines: "Woke" in Text 2 and the time in mono-small (Bright Ink once the owner has corrected it; "—" while nothing has been observed) with a 12dp edit icon, the whole group one touch target that opens a time-input dialog with "Use the first unlock" to undo; then the line legend and the Phone swatch.
 - One line per 15 minutes on a 14dp pitch; category lines 3dp solid, in the subcategory's shade when one is set; unknown lines are 15 short grey dashes (one per minute); pending lines are 15 red dashes.
-- Ruler axis ticks: 9dp major (Text 3), 6dp hour (Outline), 3dp quarter (Hairline); every hour numbered in mono-tiny at 8sp.
-- Run labels appear at changes in Text 2 (red when pending), followed by a mono-small range.
+- Ruler axis ticks: 9dp major (Text 3), 6dp hour (Outline), 3dp quarter (Hairline); every hour numbered in mono-tiny.
+- Run labels appear at changes in Text 2 (red when pending), followed by a compact mono-small range: "21:45–22:10", or in 12-hour time "9:45–10:10p" and "11:30a–12:15p", so both ends always fit.
 - Phone edge marks in category-screen, proportional height, minimum 3dp.
-- Now line: 1dp Bright Ink rule with a "NOW" mono-tiny stamp.
+- Now line: 1dp Bright Ink rule with a "NOW" mono-tiny stamp; a run label the stamp would cover moves just below it.
 - Selecting a run brackets only its outer corners and opens the run detail panel (Surface 1, hairline border, 2dp corners) inline.
 
 ### Ring and legend
-- 72dp ring, 9dp stroke on a hairline track, segments per category, total in mono-figure at centre. Two-column legend: swatch, Text 2 name, mono-figure percent. Unknown's swatch is an 8dp dashed outline in Text 3.
+- 72dp ring, 9dp stroke on a hairline track, segments per category, total in mono-figure at centre. Legend: swatch, Text 2 name, mono-figure percent; one column for up to six entries so names stay whole, two columns for seven or eight (anything smaller folds into "Rest"). Unknown's swatch is an 8dp dashed outline in Text 3.
 
 ### Chips
-- M3 FilterChip with a circular category dot as leading icon; selected uses Surface 3 container.
+- M3 FilterChip with a circular category dot as leading icon. Unselected: no fill, 1dp Outline edge, Text 2 label. Selected: Surface 3 fill, 1dp Bright Ink edge, Bright Ink label, so the choice reads on every surface.
 - Category picker: one wrapping row of category chips. Choosing a category that has subcategories adds a labelMedium caption ("Health, more precisely (optional)") and a second row of subcategory chips with shade dots. One tap on a category is already a full answer; tapping the chosen subcategory again clears it.
 
 ### Categories screen and colour lines
-- Settings › Categories and colours: plain rows (14dp dot + titleSmall for categories, indented 10dp dot + bodyMedium in Text 2 for subcategories), hairline between categories, an "Add to …" text button under each, "Add category" at the end. No cards.
+- Settings › Categories and colours: plain rows (14dp dot + titleSmall for categories, indented 10dp dot + bodyMedium in Text 2 for subcategories), hairline between categories, an "Add to …" text button in Text 3 under each (quieter than the names), "Add category" at the end. No cards.
 - Editing happens in a bottom sheet: the name field, then the category's hue line or the subcategory's shade line.
 - Hue line (categories): a 32dp horizontal strip of every hue at OKLCH lightness 0.72, chroma 0.16. The other categories, unknown grey and pending red sit in an 18dp row above it as 5dp dots ringed in ground, at their own hue. Tap or drag along it; the pick is corner brackets edged in ground. A pick clashes when it is under 0.05 from a colour in OKLab or, for two vivid colours, within 15° of hue. A new category starts at the free hue farthest from the rest, never purple.
 - Shade line (subcategories): a 44dp × 220dp vertical strip of the category's own hue and chroma, light (L 0.93) at the top to dark (L 0.32) at the bottom. The category and its other subcategories are marked beside it at their lightness, joined by an Outline tick and named in labelSmall Text 2. Tap or drag down it; a clash is under 0.05 in OKLab. Until the owner moves the pick, the subcategory keeps its automatic shade and follows the category's colour.
@@ -214,13 +218,29 @@ Marks are near-square: 2dp corners on month cells, the run detail panel and the 
 - Settings › Updates: installed version in mono, "Check for updates", then release notes and "Download and install X" with a linear progress bar. Installs go through Android's own confirmation.
 
 ### Navigation
-- M3 NavigationBar with standard items; indicator in Surface 3, ink icons and Roboto Flex labels.
+- M3 NavigationBar with three items: Timeline, Questions, Settings. Indicator in Surface 3, ink icons and Roboto Flex labels; the Questions badge is pending red.
+- Every tab below the Timeline opens with a 56dp title row (titleMedium, Bright Ink; a back arrow a level down, as in Categories).
+
+### Questions
+- One row per waiting question, newest first, between hairlines: a 40dp mark of red minute dashes, the range in mono-label, the day and duration in mono-small Text 2, a chevron in Text 3. Tapping opens the pick sheet. The question notification opens the newest one directly.
+
+### Pick sheet
+- The one sheet for saying what a stretch was, whether answering a question ("What were you doing?") or correcting the day ("What was this?"): title in titleMedium Bright Ink, then day, range and duration in mono-small Text 2, the category picker (preselecting what the stretch is now), an optional note, and the other way out ("Leave unknown", "Remove entry" or "Mark unknown") beside Save.
 
 ### Bottom sheets
-- M3 ModalBottomSheet on Surface 2 with 20dp sides and 24dp bottom padding; title in titleMedium, range in mono-small.
+- M3 ModalBottomSheet on Surface 2 with 20dp sides and 24dp bottom padding; title in titleMedium, range in mono-small. Every editor is a sheet, including saving a place; dialogs are kept for typing a time.
+
+### Undo
+- Removing a place, removing an entry and marking time unknown act at once and offer an M3 snackbar with "Undo" (inverse surface Bright Ink, action in Surface 3).
+
+### Settings
+- A single column of sections, each opened by a hairline with 20dp above its heading and 6dp below; headings in labelLarge Text 2, smaller than the rows they head. Sections: Timeline (whole day, day start, categories), Sleep, Questions, Places, Vacation, Updates.
+- Switches: M3 Switch, off state with a Text 3 thumb and edge so it stays visible on the ground.
+- Steppers: label in bodyLarge, minus and plus icon buttons, the value in mono-label. Clock times (sleep window) are a mono-label value in a 1dp Outline box that opens a time-input dialog.
+- Places: rows between hairlines (Home icon or category dot, name in bodyLarge, what it counts as and its radius in mono below), a remove icon button, then "Save my current location" ("Save Home here" until Home exists).
 
 ### Permission rows
-- Plain rows in a Material card shown only while tracking is off or permissions are incomplete; icon in Text when action is needed, Text 3 once granted.
+- Plain rows; in Settings all of them, with an icon in Text when action is needed and Text 3 once granted. On the Timeline, a Material card appears only while tracking is off or a grant is missing, and holds only the switch and the missing grants.
 
 ## Do's and Don'ts
 

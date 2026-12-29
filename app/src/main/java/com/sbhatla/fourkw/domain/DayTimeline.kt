@@ -4,7 +4,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 
-enum class BlockSource { MANUAL, SLEEP, LOCATION, APP, PHONE }
+enum class BlockSource { MANUAL, SLEEP, LOCATION, APP, PHONE, VACATION }
 
 data class Block(
     val interval: Interval,
@@ -13,6 +13,8 @@ data class Block(
     val label: String,
     val activityId: Long? = null,
     val subcategory: Subcategory? = null,
+    /** The owner's note on an entry. */
+    val note: String? = null,
 ) {
     /** The subcategory's shade when there is one, else the category colour. */
     val argb: Long get() = subcategory?.argb ?: category.argb
@@ -62,7 +64,7 @@ class Layers private constructor(
     private val cleared: List<Interval>,
 ) : DaySource {
 
-    /** Primary activities within [window]; manual > sleep > known place > out/away > categorized app > phone. */
+    /** Primary activities within [window]; manual > sleep > vacation > known place > out/away > categorized app > phone. */
     fun resolve(window: Interval): List<Block> =
         PrimaryLayer.resolve(window, ordered.map { layer -> layer.filter { it.interval.overlaps(window) } }, cleared.filter { it.overlaps(window) })
 
@@ -86,6 +88,8 @@ class Layers private constructor(
             apps: List<AppSession>,
             /** Time the owner said nothing is known about. */
             cleared: List<Interval> = emptyList(),
+            /** When vacation mode was on; an open period ends at [now]. */
+            vacations: List<Interval> = emptyList(),
         ): Layers {
             val phone = PhoneActivity.derive(signals, now)
             val sleepCategory = catalog.category(Builtin.SLEEP)
@@ -96,10 +100,13 @@ class Layers private constructor(
                 Block(slot.interval, slot.category(catalog), BlockSource.LOCATION, slot.label, subcategory = slot.subcategory(catalog))
             val placeBlocks = slots.filter { it.kind == SlotKind.PLACE }.map(::slotBlock)
             val roamingBlocks = slots.filter { it.kind != SlotKind.PLACE }.map(::slotBlock)
+            val vacation = catalog.category(Builtin.VACATION)
+            val vacationBlocks = VacationMode.away(fixes, places.firstOrNull { it.kind == PlaceKind.HOME }, vacations, config.placeMinDwellMinutes, now)
+                .map { Block(it, vacation, BlockSource.VACATION, vacation.label) }
             val appBlocks = AppUsage.screenBlocks(apps, phone.sessions, catalog)
             val screen = catalog.category(Builtin.SCREEN)
             val phoneBlocks = phone.sessions.map { Block(it, screen, BlockSource.PHONE, "Phone") }
-            return Layers(phone, listOf(manual, sleep, placeBlocks, roamingBlocks, appBlocks, phoneBlocks), cleared)
+            return Layers(phone, listOf(manual, sleep, vacationBlocks, placeBlocks, roamingBlocks, appBlocks, phoneBlocks), cleared)
         }
     }
 }

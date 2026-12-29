@@ -21,6 +21,7 @@ import com.sbhatla.fourkw.domain.Interval
 import com.sbhatla.fourkw.domain.KnownPlace
 import com.sbhatla.fourkw.domain.PlaceKind
 import com.sbhatla.fourkw.domain.Subcategory
+import com.sbhatla.fourkw.domain.VacationStatus
 import com.sbhatla.fourkw.tracking.LocationTracker
 import com.sbhatla.fourkw.tracking.Notifications
 import com.sbhatla.fourkw.tracking.Tracking
@@ -56,6 +57,9 @@ data class PermissionState(
     }
 }
 
+/** Puts back what an action just changed. */
+typealias Undo = () -> Unit
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val context: Context get() = getApplication()
     private val repository = application.app.repository
@@ -81,6 +85,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val catalog: StateFlow<Catalog> = repository.observeCatalog()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Catalog.DEFAULT)
+
+    val vacation: StateFlow<VacationStatus?> = repository.observeVacation()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val permissionState = MutableStateFlow(PermissionState.read(context))
     val permissions: StateFlow<PermissionState> = permissionState.asStateFlow()
@@ -133,9 +140,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun adjust(from: Interval, to: Interval, block: Block) = viewModelScope.launch { repository.adjust(from, to, block) }
 
     /** Nothing is known about [interval]: whatever was there, entered or inferred, gives way to unknown. */
-    fun clear(interval: Interval) = viewModelScope.launch { repository.paint(interval, null, null, null) }
+    fun clear(interval: Interval, offerUndo: (Undo) -> Unit) = viewModelScope.launch {
+        offerUndo(undoWith(repository.clear(interval)))
+    }
 
-    fun deleteActivity(id: Long) = viewModelScope.launch { repository.deleteActivity(id) }
+    fun deleteActivity(id: Long, offerUndo: (Undo) -> Unit) = viewModelScope.launch {
+        repository.deleteActivity(id)?.let { offerUndo(undoWith(it)) }
+    }
+
+    suspend fun newestPendingGap(): GapInfo? = repository.newestPendingGap()
 
     fun addPlaceHere(name: String, kind: PlaceKind, category: Category, subcategory: Subcategory?, radiusM: Int, onDone: (String?) -> Unit) =
         viewModelScope.launch {
@@ -148,7 +161,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             onDone(null)
         }
 
-    fun deletePlace(id: Long) = viewModelScope.launch { repository.deletePlace(id) }
+    fun deletePlace(place: KnownPlace, offerUndo: (Undo) -> Unit) = viewModelScope.launch {
+        offerUndo(undoWith(repository.deletePlace(place)))
+    }
+
+    private fun undoWith(action: suspend () -> Unit): Undo = { viewModelScope.launch { action() } }
+
+    fun setVacation(on: Boolean) = viewModelScope.launch {
+        if (on) {
+            repository.startVacation()
+        } else {
+            repository.endVacation()
+            Notifications.cancelBackHome(context)
+        }
+    }
 
     fun addCategory(label: String, argb: Long) = viewModelScope.launch { repository.addCategory(label, argb) }
 

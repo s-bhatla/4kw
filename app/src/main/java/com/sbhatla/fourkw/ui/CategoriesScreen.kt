@@ -15,13 +15,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -63,10 +62,7 @@ fun CategoriesScreen(viewModel: MainViewModel, onBack: () -> Unit, modifier: Mod
     BackHandler(onBack = onBack)
 
     Column(modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to settings", tint = Ink.Text) }
-            Text("Categories", style = MaterialTheme.typography.titleMedium)
-        }
+        ScreenTitle("Categories", onBack = onBack, backLabel = "Back to settings")
         LazyColumn(contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = 24.dp)) {
             item {
                 Text(
@@ -83,7 +79,12 @@ fun CategoriesScreen(viewModel: MainViewModel, onBack: () -> Unit, modifier: Mod
                     catalog.subcategoriesOf(category).forEach { sub ->
                         CatalogRow(sub.label, sub.color, indent = true) { editing = Editing.EditSubcategory(sub) }
                     }
-                    TextButton(onClick = { editing = Editing.NewSubcategory(category) }, modifier = Modifier.padding(start = 18.dp)) {
+                    // Quieter than the names above it: adding is the rarer act.
+                    TextButton(
+                        onClick = { editing = Editing.NewSubcategory(category) },
+                        modifier = Modifier.padding(start = 18.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = Ink.Text3),
+                    ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Text("Add to ${category.label}", Modifier.padding(start = 6.dp))
                     }

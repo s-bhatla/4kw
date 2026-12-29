@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -12,9 +11,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
@@ -25,15 +29,19 @@ private data class TabSpec(val id: String, val label: String, val icon: ImageVec
 
 private val tabs = listOf(
     TabSpec(MainActivity.TAB_TIMELINE, "Timeline", Icons.Filled.DateRange),
-    TabSpec(MainActivity.TAB_GAPS, "Unaccounted", Icons.Filled.Notifications),
-    TabSpec(MainActivity.TAB_PLACES, "Places", Icons.Filled.Place),
+    TabSpec(MainActivity.TAB_GAPS, "Questions", Icons.Filled.Notifications),
     TabSpec(MainActivity.TAB_SETTINGS, "Settings", Icons.Filled.Settings),
 )
 
+/** [answerNewest]: opened from the question notification, so the newest question opens straight away. */
 @Composable
-fun AppScaffold(viewModel: MainViewModel, tab: String, onTabSelected: (String) -> Unit) {
+fun AppScaffold(viewModel: MainViewModel, tab: String, answerNewest: Boolean, onAnswerOpened: () -> Unit, onTabSelected: (String) -> Unit) {
     val pending by viewModel.pendingGaps.collectAsStateWithLifecycle()
+    val snackbars = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val undo = remember(snackbars, scope) { UndoHost(snackbars, scope) }
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbars) },
         bottomBar = {
             NavigationBar {
                 tabs.forEach { spec ->
@@ -54,11 +62,12 @@ fun AppScaffold(viewModel: MainViewModel, tab: String, onTabSelected: (String) -
         },
     ) { padding ->
         val modifier = Modifier.padding(padding)
-        when (tab) {
-            MainActivity.TAB_GAPS -> GapsScreen(viewModel, modifier)
-            MainActivity.TAB_PLACES -> PlacesScreen(viewModel, modifier)
-            MainActivity.TAB_SETTINGS -> SettingsScreen(viewModel, modifier)
-            else -> TimelineScreen(viewModel, modifier)
+        CompositionLocalProvider(LocalUndo provides undo) {
+            when (tab) {
+                MainActivity.TAB_GAPS -> GapsScreen(viewModel, answerNewest, onAnswerOpened, modifier)
+                MainActivity.TAB_SETTINGS -> SettingsScreen(viewModel, modifier)
+                else -> TimelineScreen(viewModel, modifier)
+            }
         }
     }
 }

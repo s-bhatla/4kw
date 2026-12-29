@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,17 +20,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,7 +44,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -73,11 +71,13 @@ import com.sbhatla.fourkw.domain.GapInfo
 import com.sbhatla.fourkw.domain.HOUR
 import com.sbhatla.fourkw.domain.Interval
 import com.sbhatla.fourkw.domain.MINUTE
-import com.sbhatla.fourkw.domain.Subcategory
+import com.sbhatla.fourkw.domain.VacationStatus
 import com.sbhatla.fourkw.domain.wakingShares
 import com.sbhatla.fourkw.util.Format
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.WeekFields
 import java.util.Locale
@@ -96,6 +96,7 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
     val config by viewModel.config.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
     val catalog by viewModel.catalog.collectAsStateWithLifecycle()
+    val vacation by viewModel.vacation.collectAsStateWithLifecycle()
     var weekMode by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     var answering by remember { mutableStateOf<GapInfo?>(null) }
@@ -127,19 +128,33 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
         }
     }
 
+    val undo = LocalUndo.current
     Column(modifier.fillMaxSize().nestedScroll(autoFold)) {
         if (!config.trackingEnabled || !permissions.complete) {
+            // Only what still needs doing: the switch, and any grant that is missing.
             Card(Modifier.fillMaxWidth().padding(12.dp)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Observe my day", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        Switch(checked = config.trackingEnabled, onCheckedChange = viewModel::setTracking)
+                        Text("Observe my day", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        InkSwitch(checked = config.trackingEnabled, onCheckedChange = viewModel::setTracking)
                     }
-                    PermissionsPanel(permissions, onChanged = viewModel::refreshPermissions)
+                    PermissionsPanel(permissions, onChanged = viewModel::refreshPermissions, onlyMissing = true)
                 }
             }
         }
-        val cal = calendar ?: return@Column
+        val cal = calendar
+        if (cal == null) {
+            // Still reading the days: the bar and an empty month, so nothing jumps when they arrive.
+            Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = Gutter), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    DateTimeFormatter.ofPattern("MMMM yyyy").format(selected).uppercase(Locale.getDefault()),
+                    style = Mono.Label,
+                    color = Ink.Text,
+                )
+            }
+            Box(Modifier.padding(horizontal = Gutter).padding(top = 18.dp).fillMaxWidth().height(gridHeight(5)).background(Ink.Surface1, RoundedCornerShape(2.dp)))
+            return@Column
+        }
         MonthHeader(
             cal = cal,
             selected = selected,
@@ -150,6 +165,9 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             onToggleFold = { folded = !folded },
             onSelect = viewModel::selectDate,
             onToday = viewModel::goToToday,
+            belowBar = {
+                vacation?.let { VacationLine(it, catalog.category(Builtin.VACATION).color, onEnd = { viewModel.setVacation(false) }) }
+            },
         )
         val current = day ?: return@Column
         ScaleSwitch(weekMode, onChange = { weekMode = it })
@@ -166,25 +184,46 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
     }
 
     editing?.let { target ->
-        EditSheet(
-            target = target,
+        val block = target.block
+        PickSheet(
+            title = "What was this?",
+            interval = target.interval,
             catalog = catalog,
+            initial = block,
             onDismiss = { editing = null },
-            onRelabel = { category, subcategory ->
-                viewModel.relabel(target.interval, category, subcategory, null)
+            onSave = { category, subcategory, note ->
+                viewModel.relabel(target.interval, category, subcategory, note)
                 editing = null
             },
-            onDelete = {
-                target.block?.activityId?.let(viewModel::deleteActivity)
-                editing = null
-            },
-            onClear = {
-                viewModel.clear(target.interval)
-                editing = null
+            secondary = when {
+                block == null -> null
+                block.source == BlockSource.MANUAL && block.activityId != null -> "Remove entry" to {
+                    viewModel.deleteActivity(block.activityId) { undo.offer("Entry removed", it) }
+                    editing = null
+                }
+                else -> "Mark unknown" to {
+                    viewModel.clear(target.interval) { undo.offer("Marked unknown", it) }
+                    editing = null
+                }
             },
         )
     }
-    answering?.let { gap -> AnswerSheet(gap, catalog, viewModel, onDone = { answering = null }) }
+    answering?.let { gap ->
+        PickSheet(
+            title = "What were you doing?",
+            interval = gap.interval,
+            catalog = catalog,
+            onDismiss = { answering = null },
+            onSave = { category, subcategory, note ->
+                viewModel.fillGap(gap.id, category, subcategory, note)
+                answering = null
+            },
+            secondary = "Leave unknown" to {
+                viewModel.dismissGap(gap.id)
+                answering = null
+            },
+        )
+    }
 }
 
 @Composable
@@ -199,6 +238,8 @@ private fun MonthHeader(
     onToggleFold: () -> Unit,
     onSelect: (LocalDate) -> Unit,
     onToday: () -> Unit,
+    /** Status that belongs to the whole screen, between the bar and the month. */
+    belowBar: @Composable () -> Unit,
 ) {
     val pager = rememberPagerState(initialPage = cal.months.indexOf(YearMonth.from(selected)).coerceAtLeast(0)) { cal.months.size }
     val selectedMonth = YearMonth.from(selected)
@@ -233,6 +274,7 @@ private fun MonthHeader(
             )
         }
     }
+    belowBar()
     WeekdayHeader(firstDayOfWeek, Modifier.padding(horizontal = Gutter).padding(bottom = 4.dp))
     val fullHeight = gridHeight(shownRows.size) + 6.dp
     val foldedHeight = CellHeight + 6.dp
@@ -267,6 +309,45 @@ private fun MonthHeader(
     }
 }
 
+/**
+ * Vacation mode is on: a ruled line in the vacation colour, since when, and the way to end it.
+ * Once the owner is seen back home it asks instead.
+ */
+@Composable
+private fun VacationLine(status: VacationStatus, color: Color, onEnd: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = Gutter, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Canvas(Modifier.width(24.dp).height(3.dp)) {
+            drawLine(color, Offset(size.height / 2, size.height / 2), Offset(size.width - size.height / 2, size.height / 2), size.height, StrokeCap.Round)
+        }
+        val back = status.backHomeAt
+        Text(
+            if (back != null) "Back home" else "On vacation",
+            Modifier.padding(start = 10.dp),
+            style = MaterialTheme.typography.labelLarge,
+            color = Ink.Text,
+        )
+        val zone = ZoneId.systemDefault()
+        val sinceToday = Instant.ofEpochMilli(status.since).atZone(zone).toLocalDate() == LocalDate.now(zone)
+        val since = when {
+            back != null -> Format.time(back)
+            sinceToday -> Format.time(status.since)
+            else -> Format.dayTime(status.since).uppercase(Locale.getDefault())
+        }
+        Text(
+            "SINCE $since",
+            Modifier.padding(start = 8.dp).weight(1f),
+            style = Mono.Small,
+            color = Ink.Text2,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        TextButton(onClick = onEnd) { Text(if (back != null) "End vacation" else "End") }
+    }
+}
+
 /** Day or week scope for the waking-time ring. */
 @Composable
 private fun ScaleSwitch(weekMode: Boolean, onChange: (Boolean) -> Unit) {
@@ -276,7 +357,7 @@ private fun ScaleSwitch(weekMode: Boolean, onChange: (Boolean) -> Unit) {
             Box(
                 Modifier
                     .heightIn(min = 48.dp)
-                    .clickable(role = Role.Tab) { onChange(week) }
+                    .selectable(selected = on, role = Role.Tab) { onChange(week) }
                     .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -387,8 +468,10 @@ private fun Legend(shares: List<Pair<Category?, Long>>, totalMs: Long, other: Ca
     val rest = shares.drop(shown.size).sumOf { it.second }
     val entries = shown.map { (c, ms) -> Triple(c, c?.label ?: "Unknown", ms) } +
         if (rest > 0) listOf(Triple(other, "Rest", rest)) else emptyList()
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        entries.chunked(2).forEach { pair ->
+    // Up to six fit beside the ring in one column, with room for whole names; only more need two.
+    val columns = if (entries.size <= 6) 1 else 2
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(if (entries.size > 4) 2.dp else 3.dp)) {
+        entries.chunked(columns).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 pair.forEach { (category, name, ms) ->
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -404,7 +487,7 @@ private fun Legend(shares: List<Pair<Category?, Long>>, totalMs: Long, other: Ca
                         Text("${percent(ms, totalMs)}", style = Mono.Figure, color = Ink.Text)
                     }
                 }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                if (pair.size < columns) Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -428,64 +511,16 @@ private fun Swatch(category: Category?) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun EditSheet(
-    target: EditTarget,
-    catalog: Catalog,
-    onDismiss: () -> Unit,
-    onRelabel: (Category, Subcategory?) -> Unit,
-    onDelete: () -> Unit,
-    /** Says nothing is known about this time. */
-    onClear: () -> Unit,
-) {
-    var choice by remember(target) { mutableStateOf<Category?>(null) }
-    var subChoice by remember(target) { mutableStateOf<Subcategory?>(null) }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Ink.Surface2) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("What was this?", style = MaterialTheme.typography.titleMedium)
-            Text("${Format.range(target.interval)} · ${Format.duration(target.interval.durationMs)}", style = Mono.Small, color = Ink.Text2)
-            CategoryPicker(catalog, choice, subChoice, onSelect = { c, s ->
-                choice = c
-                subChoice = s
-            })
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                when (target.block?.source) {
-                    null -> Unit
-                    BlockSource.MANUAL -> TextButton(onClick = onDelete) { Text("Remove entry") }
-                    else -> TextButton(onClick = onClear) { Text("Mark unknown") }
-                }
-                Button(onClick = { choice?.let { onRelabel(it, subChoice) } }, enabled = choice != null) { Text("Save") }
-            }
-        }
-    }
+/**
+ * Week number in the same week convention the grid uses (the locale's first day of week). A week that
+ * already belongs to next year (or still to last year) says which: "W01·27" on 29 December 2026.
+ */
+private fun weekCode(date: LocalDate): String {
+    val fields = WeekFields.of(Locale.getDefault())
+    val week = "W%02d".format(date.get(fields.weekOfWeekBasedYear()))
+    val year = date.get(fields.weekBasedYear())
+    return if (year == date.year) week else "$week·%02d".format(year % 100)
 }
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AnswerSheet(gap: GapInfo, catalog: Catalog, viewModel: MainViewModel, onDone: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDone, containerColor = Ink.Surface2) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
-            Text("What were you doing?", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
-            GapEditor(
-                gap = gap,
-                catalog = catalog,
-                onSave = { category, subcategory, note ->
-                    viewModel.fillGap(gap.id, category, subcategory, note)
-                    onDone()
-                },
-                onLeaveUnknown = {
-                    viewModel.dismissGap(gap.id)
-                    onDone()
-                },
-            )
-        }
-    }
-}
-
-/** Week number in the same week convention the grid uses (the locale's first day of week). */
-private fun weekCode(date: LocalDate): String =
-    "W%02d".format(date.get(WeekFields.of(Locale.getDefault()).weekOfWeekBasedYear()))
 
 private fun percent(ms: Long, total: Long): Int = if (total <= 0) 0 else ((ms * 100 + total / 2) / total).toInt()
 

@@ -58,6 +58,8 @@ private val colors = darkColorScheme(
     surfaceDim = Ink.Ground,
     inverseSurface = Ink.Text,
     inverseOnSurface = Ink.Ground,
+    // Snackbar actions sit on the light inverse surface; ink, never M3's default purple.
+    inversePrimary = Ink.Surface3,
     outline = Ink.Outline,
     outlineVariant = Ink.Hairline,
     error = Ink.Red,

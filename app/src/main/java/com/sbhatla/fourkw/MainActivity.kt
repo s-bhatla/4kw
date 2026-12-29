@@ -17,6 +17,7 @@ import com.sbhatla.fourkw.util.Format
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
     private val tab = mutableStateOf(TAB_TIMELINE)
+    private val answerNewest = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,17 +26,29 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
-        intent.getStringExtra(EXTRA_TAB)?.let { tab.value = it }
+        open(intent, fresh = savedInstanceState == null)
         setContent {
             FourKwTheme {
-                AppScaffold(viewModel, tab.value, onTabSelected = { tab.value = it })
+                AppScaffold(
+                    viewModel,
+                    tab.value,
+                    answerNewest = answerNewest.value,
+                    onAnswerOpened = { answerNewest.value = false },
+                    onTabSelected = { tab.value = it },
+                )
             }
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        open(intent, fresh = true)
+    }
+
+    /** [fresh]: a new launch, not a recreation, so a question it asks to open is opened. */
+    private fun open(intent: Intent, fresh: Boolean) {
         intent.getStringExtra(EXTRA_TAB)?.let { tab.value = it }
+        if (fresh && intent.getBooleanExtra(EXTRA_ANSWER, false)) answerNewest.value = true
     }
 
     override fun onResume() {
@@ -46,9 +59,10 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_TAB = "tab"
+        /** Open the newest question as soon as the app shows. */
+        const val EXTRA_ANSWER = "answer"
         const val TAB_TIMELINE = "timeline"
         const val TAB_GAPS = "gaps"
-        const val TAB_PLACES = "places"
         const val TAB_SETTINGS = "settings"
     }
 }

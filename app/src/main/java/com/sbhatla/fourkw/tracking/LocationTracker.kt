@@ -78,9 +78,31 @@ class LocationReceiver : BroadcastReceiver() {
         app.appScope.launch {
             try {
                 app.repository.recordFixes(fixes)
+                app.repository.backHomeToAsk()?.let { Notifications.notifyBackHome(context, it) }
             } finally {
                 pending.finish()
             }
         }
+    }
+}
+
+/** "End vacation" on the back-home notification. */
+class VacationReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != ACTION_END) return
+        val pending = goAsync()
+        val app = context.app
+        app.appScope.launch {
+            try {
+                app.repository.endVacation()
+                Notifications.cancelBackHome(context)
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    companion object {
+        const val ACTION_END = "com.sbhatla.fourkw.END_VACATION"
     }
 }

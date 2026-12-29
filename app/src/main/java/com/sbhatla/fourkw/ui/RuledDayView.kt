@@ -78,7 +78,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.sbhatla.fourkw.domain.BlockSource
 import com.sbhatla.fourkw.domain.Builtin
 import com.sbhatla.fourkw.domain.DayView
@@ -99,7 +98,7 @@ import kotlin.math.floor
 
 private val RowHeight = 14.dp
 private val RulerWidth = 28.dp
-private val LabelWidth = 136.dp
+private val LabelWidth = 152.dp
 private val PhoneWidth = 4.dp
 private val ColumnGap = 8.dp
 private val KeyHeight = 40.dp
@@ -182,7 +181,7 @@ internal fun RuledDayView(
         runs.map { run -> measurer.measure(runLabel(run.head, zone, nameStyle), nameStyle, TextOverflow.Ellipsis, softWrap = false, maxLines = 1, constraints = Constraints(maxWidth = labelWidthPx)) }
     }
     val hourLabels = remember(density) {
-        val style = Mono.Tiny.copy(color = Ink.Text2, fontSize = 8.sp, lineHeight = 10.sp)
+        val style = Mono.Tiny.copy(color = Ink.Text2)
         List(24) { measurer.measure("%02d".format(it), style) }
     }
     val nowLabel = remember(day.observedUntil, day.isToday) {
@@ -738,11 +737,22 @@ private fun DrawScope.drawDay(
     drawPoints(unknownDashes, PointMode.Lines, Ink.Unknown, dashWidth, StrokeCap.Butt)
     drawPoints(pendingDashes, PointMode.Lines, Ink.Red, dashWidth, StrokeCap.Butt)
 
-    // Labels at the start of each run.
+    // The present, at its exact minute.
+    val nowY = if (nowLabel != null) {
+        top + (day.observedUntil - day.window.start - firstIndex * RuledDay.SLICE_MS).toFloat() / RuledDay.SLICE_MS * rowPx
+    } else {
+        null
+    }
+
+    // Labels at the start of each run; one the NOW stamp would cover moves just below it.
     runs.forEachIndexed { i, run ->
         val label = labels[i]
-        val rowTop = top + run.first * rowPx
-        drawText(label, topLeft = Offset(labelLeft, rowTop + (rowPx - label.size.height) / 2f))
+        var y = top + run.first * rowPx + (rowPx - label.size.height) / 2f
+        if (nowY != null && nowLabel != null) {
+            val half = nowLabel.size.height / 2f
+            if (y < nowY + half && y + label.size.height > nowY - half) y = nowY + half + 1.dp.toPx()
+        }
+        drawText(label, topLeft = Offset(labelLeft, y))
     }
 
     // Selection: corner brackets around the run's lines.
@@ -763,10 +773,8 @@ private fun DrawScope.drawDay(
         corner(r, b, -1f, -1f)
     }
 
-    // The present, placed at its exact minute.
-    if (nowLabel != null) {
-        val rowsSinceFirst = (day.observedUntil - day.window.start - firstIndex * RuledDay.SLICE_MS).toFloat() / RuledDay.SLICE_MS
-        val y = top + rowsSinceFirst * rowPx
+    if (nowLabel != null && nowY != null) {
+        val y = nowY
         val textLeft = size.width - gutter - nowLabel.size.width
         drawLine(Ink.Text, Offset(lineLeft, y), Offset(textLeft - 6.dp.toPx(), y), 1.dp.toPx())
         drawText(nowLabel, topLeft = Offset(textLeft, y - nowLabel.size.height / 2f))
@@ -774,8 +782,7 @@ private fun DrawScope.drawDay(
 }
 
 private fun runLabel(head: Slice, zone: ZoneId, nameStyle: androidx.compose.ui.text.TextStyle): AnnotatedString {
-    val start = Format.time(head.run.start, zone)
-    val range = if (head.ongoing) "$start–" else "$start–${Format.time(head.run.end, zone)}"
+    val range = Format.compactRange(head.run.start, head.run.end.takeUnless { head.ongoing }, zone)
     val pending = head.kind == SliceKind.PENDING
     val name = when (head.kind) {
         SliceKind.LIFE -> head.block!!.label
@@ -806,7 +813,9 @@ private fun LinesKey(day: DayView, zone: ZoneId, phoneColor: Color, onEditWake: 
         Modifier.fillMaxWidth().height(KeyHeight).padding(start = Gutter + RulerWidth + ColumnGap - 8.dp, end = Gutter),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val wake = Format.time(day.waking.start, zone)
+        // Nothing observed yet: no wake-up time to claim.
+        val observed = day.life.isNotEmpty() || day.phoneSessions.isNotEmpty() || day.wakeEdited
+        val wake = if (observed) Format.time(day.waking.start, zone) else "—"
         Row(
             Modifier
                 .fillMaxHeight()
@@ -871,6 +880,7 @@ private fun RunDetail(head: Slice, onEdit: (EditTarget) -> Unit, onRetime: () ->
         BlockSource.LOCATION -> "From location"
         BlockSource.APP -> "From app usage"
         BlockSource.PHONE -> "Phone was unlocked"
+        BlockSource.VACATION -> "Away from Home with vacation mode on"
         null -> "Nothing observed explains this time"
     }
     Column(

@@ -73,7 +73,7 @@ class MigrationTest {
             InstrumentationRegistry.getInstrumentation().targetContext,
             AppDatabase::class.java,
             DB,
-        ).addMigrations(AppDatabase.MIGRATION_4_5).addCallback(AppDatabase.SeedBuiltins).build()
+        ).addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6).addCallback(AppDatabase.SeedBuiltins).build()
         kotlinx.coroutines.runBlocking {
             assertEquals(Builtin.CATEGORIES.map { it.id }.toSet(), db.catalog().categories().map { it.id }.toSet())
             assertEquals(Builtin.SUBCATEGORIES.size, db.catalog().subcategories().size)
@@ -104,6 +104,19 @@ class MigrationTest {
         // "Nothing known here" entries have no category.
         db.execSQL("INSERT INTO activities (categoryId, startAt, endAt, createdAt) VALUES (NULL, 3000, 4000, 6)")
         db.execSQL("INSERT INTO stored_days (date, firstUnlockAt, storedAt) VALUES ('2026-12-20', NULL, 1)")
+        db.close()
+    }
+
+    @Test
+    fun vacationsTableIsAddedAndUsable() {
+        helper.createDatabase(DB, 5).close()
+        val db = helper.runMigrationsAndValidate(DB, 6, true, AppDatabase.MIGRATION_5_6)
+        db.execSQL("INSERT INTO vacations (startAt, endAt, askedHomeAt) VALUES (1000, NULL, NULL)")
+        db.query("SELECT startAt, endAt FROM vacations").use { c ->
+            c.moveToFirst()
+            assertEquals(1000L, c.getLong(0))
+            assertEquals(true, c.isNull(1))
+        }
         db.close()
     }
 

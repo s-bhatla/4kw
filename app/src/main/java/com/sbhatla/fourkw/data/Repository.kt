@@ -28,11 +28,14 @@ import com.sbhatla.fourkw.domain.MINUTE
 import com.sbhatla.fourkw.domain.PhoneActivity
 import com.sbhatla.fourkw.domain.PhoneEventType
 import com.sbhatla.fourkw.domain.PhoneSignal
+import com.sbhatla.fourkw.domain.PlaceKind
 import com.sbhatla.fourkw.domain.ReportingDay
 import com.sbhatla.fourkw.domain.Subcategory
 import com.sbhatla.fourkw.domain.SubcategoryRow
 import com.sbhatla.fourkw.domain.UsageKind
 import com.sbhatla.fourkw.domain.UsageSignal
+import com.sbhatla.fourkw.domain.VacationMode
+import com.sbhatla.fourkw.domain.VacationStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -44,6 +47,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
@@ -76,14 +80,18 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
         val idle = PhoneActivity.derive(signals, now = null).idles.lastOrNull { it.end == unlockAt } ?: return emptyList()
 
         val catalog = catalog()
+        // Far enough back to know whether the owner was already away when the idle period began.
+        val fixes = db.locations().between(idle.start - VACATION_LOOKBACK_MS, idle.end).map { it.toFix() }
+        val places = db.places().all().map { it.toKnownPlace(catalog) }
         val slots = LocationSlots.derive(
-            fixes = db.locations().between(idle.start - LocationSlots.MAX_SAMPLE_GAP_MS, idle.end).map { it.toFix() },
-            places = db.places().all().map { it.toKnownPlace(catalog) },
+            fixes = fixes,
+            places = places,
             farAwayKm = config.farAwayKm,
             minDwellMinutes = config.placeMinDwellMinutes,
             now = unlockAt,
         )
-        val covered = slots.map { it.interval } +
+        val onVacation = VacationMode.away(fixes, places.home(), db.vacations().all().periods(unlockAt), config.placeMinDwellMinutes, unlockAt)
+        val covered = slots.map { it.interval } + onVacation +
             db.activities().overlapping(idle.start, idle.end).map { Interval(it.startAt, it.endAt) } +
             db.gaps().overlapping(idle.start, idle.end).map { Interval(it.startAt, it.endAt) }
 
@@ -214,6 +222,7 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
                 manual = entries.manualBlocks(catalog),
                 apps = db.appSessions().overlapping(from, to).map { AppSession(it.packageName, Interval(it.startAt, it.endAt)) },
                 cleared = entries.clearedTime(),
+                vacations = db.vacations().all().periods(now),
             )
             val visible = Interval(maxOf(window.start, coverage), window.end)
             firstUnlock = layers.firstUnlock(visible)
@@ -238,7 +247,7 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
             db.activities().observeOverlapping(from, to),
             db.phoneEvents().observeEarliest(),
         ) { events, fixes, places, activities, earliest -> Observed(events, fixes, places, activities, earliest) }
-        return combine(observations, db.appSessions().observeOverlapping(from, to), observeCatalog(), clock) { o, apps, catalog, now ->
+        return combine(observations, db.appSessions().observeOverlapping(from, to), observeCatalog(), db.vacations().observeAll(), clock) { o, apps, catalog, vacations, now ->
             val layers = Layers.derive(
                 catalog = catalog,
                 config = config,
@@ -250,6 +259,7 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
                 manual = o.activities.manualBlocks(catalog),
                 apps = apps.map { AppSession(it.packageName, Interval(it.startAt, it.endAt)) },
                 cleared = o.activities.clearedTime(),
+                vacations = vacations.periods(now),
             )
             Triple(layers, o.earliest, now)
         }
@@ -352,11 +362,34 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
         paintEntry(to, block.category, block.subcategory, original?.note, label, original?.gapId)
     }
 
-    suspend fun deleteActivity(id: Long) = db.withTransaction {
-        val activity = db.activities().get(id) ?: return@withTransaction
-        db.activities().delete(id)
-        // An answer cut in two by later edits keeps its question answered while any part of it is left.
-        activity.gapId?.let { if (db.activities().countForGap(it) == 0) db.gaps().setStatus(it, GapStatus.PENDING) }
+    /** Removes one of the owner's entries; the returned action puts it back. */
+    suspend fun deleteActivity(id: Long): (suspend () -> Unit)? {
+        val activity = db.activities().get(id) ?: return null
+        return undoable(activity.interval) {
+            db.withTransaction {
+                db.activities().delete(id)
+                // An answer cut in two by later edits keeps its question answered while any part of it is left.
+                activity.gapId?.let { if (db.activities().countForGap(it) == 0) db.gaps().setStatus(it, GapStatus.PENDING) }
+            }
+        }
+    }
+
+    /** Nothing is known about [interval]; the returned action puts back what was there. */
+    suspend fun clear(interval: Interval): suspend () -> Unit = undoable(interval) { paint(interval, null, null, null) }
+
+    /** Runs [change] over [interval] and returns the action that puts the entries there back as they were. */
+    private suspend fun undoable(interval: Interval, change: suspend () -> Unit): suspend () -> Unit {
+        val before = db.activities().overlapping(interval.start, interval.end)
+        change()
+        return {
+            db.withTransaction {
+                // Entries never overlap, so this span holds only what [before] had and what the change wrote.
+                val span = (before.map { it.interval } + interval).let { all -> Interval(all.minOf { it.start }, all.maxOf { it.end }) }
+                cutAway(span)
+                db.activities().insertAll(before)
+                before.mapNotNull { it.gapId }.distinct().forEach { db.gaps().setStatus(it, GapStatus.FILLED) }
+            }
+        }
     }
 
     private suspend fun paintEntry(interval: Interval, category: Category?, subcategory: Subcategory?, note: String?, label: String?, gapId: Long?) {
@@ -397,7 +430,55 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
         )
     }
 
-    suspend fun deletePlace(id: Long) = db.places().delete(id)
+    /** Removes [place]; the returned action saves it again. */
+    suspend fun deletePlace(place: KnownPlace): suspend () -> Unit {
+        db.places().delete(place.id)
+        return { addPlace(place) }
+    }
+
+    suspend fun newestPendingGap(): GapInfo? = observePendingGaps().first().firstOrNull()
+
+    /** Vacation mode as it stands: on since when, and when the owner came back home while it was on. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeVacation(): Flow<VacationStatus?> = db.vacations().observeAll().flatMapLatest { all ->
+        val current = all.firstOrNull { it.endAt == null } ?: return@flatMapLatest flowOf(null)
+        combine(db.locations().observeBetween(current.startAt - VACATION_LOOKBACK_MS, Long.MAX_VALUE), observePlaces()) { fixes, places ->
+            VacationStatus(
+                since = current.startAt,
+                backHomeAt = VacationMode.backHomeSince(fixes.map { it.toFix() }, places.home(), current.startAt, settings.config.value.placeMinDwellMinutes),
+            )
+        }
+    }.flowOn(Dispatchers.Default)
+
+    /** From now on, time away from Home is Vacation and nothing is asked about it. */
+    suspend fun startVacation() {
+        if (db.vacations().current() == null) db.vacations().insert(VacationEntity(startAt = System.currentTimeMillis(), endAt = null))
+    }
+
+    /** Ends vacation mode when the owner got home, or now when he hasn't been seen arriving. */
+    suspend fun endVacation() {
+        val current = db.vacations().current() ?: return
+        db.vacations().end(current.id, backHome(current) ?: System.currentTimeMillis())
+    }
+
+    /** The arrival home to ask about ending vacation mode, once per arrival; null when there is nothing to ask. */
+    suspend fun backHomeToAsk(): Long? {
+        val current = db.vacations().current() ?: return null
+        val arrived = backHome(current) ?: return null
+        if (current.askedHomeAt != null && current.askedHomeAt >= arrived) return null
+        db.vacations().markAskedHome(current.id, arrived)
+        return arrived
+    }
+
+    private suspend fun backHome(vacation: VacationEntity): Long? {
+        val catalog = catalog()
+        return VacationMode.backHomeSince(
+            fixes = db.locations().between(vacation.startAt - VACATION_LOOKBACK_MS, Long.MAX_VALUE).map { it.toFix() },
+            home = db.places().all().map { it.toKnownPlace(catalog) }.home(),
+            since = vacation.startAt,
+            minDwellMinutes = settings.config.value.placeMinDwellMinutes,
+        )
+    }
 
     private fun ticker(periodMs: Long): Flow<Long> = flow {
         while (true) {
@@ -416,6 +497,9 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
 
         /** Today and yesterday stay inferred: late unlocks, usage records and overnight sleep can still reshape them. */
         const val LIVE_DAYS = 2L
+
+        /** How far before a stretch fixes are read to know whether the owner was already away. */
+        const val VACATION_LOOKBACK_MS = DAY
     }
 }
 
@@ -426,6 +510,12 @@ private fun List<ActivityEntity>.manualBlocks(catalog: Catalog): List<Block> =
     sortedByDescending { it.createdAt }.mapNotNull { it.toBlock(catalog) }
 
 private fun List<ActivityEntity>.clearedTime(): List<Interval> = filter { it.categoryId == null }.map { it.interval }
+
+/** The stretches vacation mode was on; the one still on ends at [now]. */
+private fun List<VacationEntity>.periods(now: Long): List<Interval> =
+    mapNotNull { v -> (v.endAt ?: now).takeIf { it > v.startAt }?.let { Interval(v.startAt, it) } }
+
+private fun List<KnownPlace>.home(): KnownPlace? = firstOrNull { it.kind == PlaceKind.HOME }
 
 private fun Block.toEntity(now: Long) = ActivityEntity(
     categoryId = category.id,
@@ -462,5 +552,6 @@ private fun ActivityEntity.toBlock(catalog: Catalog): Block? {
         label = note?.takeIf { it.isNotBlank() } ?: label ?: subcategory?.label ?: category.label,
         activityId = id,
         subcategory = subcategory,
+        note = note?.takeIf { it.isNotBlank() },
     )
 }

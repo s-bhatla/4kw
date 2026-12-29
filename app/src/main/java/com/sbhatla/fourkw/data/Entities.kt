@@ -108,6 +108,16 @@ data class StoredDayEntity(
     val storedAt: Long,
 )
 
+/** A stretch of time with vacation mode on; [endAt] is null while it still is. */
+@Entity(tableName = "vacations")
+data class VacationEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val startAt: Long,
+    val endAt: Long?,
+    /** The arrival home the owner was last asked about, so each return is asked about once. */
+    val askedHomeAt: Long? = null,
+)
+
 enum class GapStatus { PENDING, FILLED, DISMISSED }
 
 /** An unaccounted period the app asked about. Asked once; never re-notified. */

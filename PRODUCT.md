@@ -21,6 +21,7 @@ Named after Oliver Burkeman's *Four Thousand Weeks*. It is not a screen-time or 
 ## Operating Context
 - The prompt fires on unlock after an idle gap of 30+ minutes that nothing explains. The reply is a category chip, optionally narrowed to a subcategory, plus an optional note.
 - Sleep is assumed from overnight idle time. Time at saved places, out of home, or far from home (vacation) becomes its own slot and never prompts.
+- Vacation mode (Settings › Vacation, needs Home): while it is on, all waking time away from Home is Vacation and nothing is asked about it, from the moment it was turned on. Away runs from the first fix outside Home to the next fix at Home. Once he has been back home for a while, a notification asks whether the vacation is over; ending it closes the vacation when he got home. Turning it off never rewrites the days it covered.
 - With Usage access granted, Android's usage record supplies exact unlock times (including history the unlock broadcast missed) and which app was in front; phone time in YouTube or Instagram is filed under Screen time with that subcategory automatically.
 - Reporting days run 04:00 to 04:00, but the timeline shows the waking hours: from waking up (the end of the night's sleep, else the first unlock; correctable per day) to falling asleep. Sleep is recorded and stays out of view unless "Show the whole day" is on.
 - Today and yesterday are worked out from what the phone observed. Older days are stored as their timeline and no longer change when places or rules do.

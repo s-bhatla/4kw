@@ -50,6 +50,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".tracking.VacationReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".update.InstallReceiver"
             android:exported="false" />
 
