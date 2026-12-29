@@ -20,6 +20,12 @@ import com.sbhatla.fourkw.domain.DayView
 import com.sbhatla.fourkw.domain.Fix
 import com.sbhatla.fourkw.domain.GapDetector
 import com.sbhatla.fourkw.domain.GapInfo
+import com.sbhatla.fourkw.domain.Glance
+import com.sbhatla.fourkw.domain.GlanceBounds
+import com.sbhatla.fourkw.domain.GlanceDay
+import com.sbhatla.fourkw.domain.GlancePeriod
+import com.sbhatla.fourkw.domain.GlanceScale
+import com.sbhatla.fourkw.domain.GlanceView
 import com.sbhatla.fourkw.domain.Interval
 import com.sbhatla.fourkw.domain.KnownPlace
 import com.sbhatla.fourkw.domain.Layers
@@ -38,9 +44,12 @@ import com.sbhatla.fourkw.domain.VacationMode
 import com.sbhatla.fourkw.domain.VacationStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -51,8 +60,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
 class Repository(private val db: AppDatabase, val settings: Settings) {
@@ -151,23 +162,151 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
                 val today = ReportingDay.dateOf(now, zone, config.dayStartHour)
                 val firstMonth = Calendar.firstMonth(today, earliest, zone, config.dayStartHour)
                 val from = ReportingDay.bounds(firstMonth.atDay(1), zone, config.dayStartHour).start
-                val boundary = ReportingDay.bounds(today.minusDays(LIVE_DAYS - 1), zone, config.dayStartHour).start
-                val to = ReportingDay.bounds(today, zone, config.dayStartHour).end
+                val boundary = liveBoundary(today, zone, config)
                 val stored = combine(
                     db.activities().observeOverlapping(from, boundary),
                     db.storedDays().observeAll(),
                     observeCatalog(),
-                ) { entries, days, catalog ->
-                    StoredTimeline(entries.mapNotNull { it.toBlock(catalog) }, emptyList(), days.mapNotNull { it.firstUnlockAt })
-                }
+                ) { entries, days, catalog -> storedSource(entries, catalog, days) }
                 emitAll(
-                    combine(observeLayers(config, zone, boundary - DAY, to, flowOf(now)), stored, db.wakeTimes().observeAll()) { (layers, coverage, at), storedDays, wakes ->
+                    combine(observeLiveSource(config, zone, today, flowOf(now)), stored, db.wakeTimes().observeAll()) { (layers, coverage, at), storedDays, wakes ->
                         val source = SplitSource(boundary, storedDays, layers)
-                        Calendar.build(today, firstMonth, zone, config, at, coverage, source, wakes.associate { LocalDate.parse(it.date) to it.at })
+                        Calendar.build(today, firstMonth, zone, config, at, coverage, source, wakes.overrides())
                     },
                 )
             }
         }.flowOn(Dispatchers.Default)
+
+    /** Coverage start and today as reporting days; re-emits when either changes (day rollover at config.dayStartHour). */
+    fun observeGlanceBounds(): Flow<GlanceBounds> =
+        observeGlanceFrame().map { it.bounds }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    /**
+     * The period's tree. First emission once computed; afterwards on any change that affects the period
+     * (entries, catalog, wake times, settings, new observations) and every minute while today is in it.
+     * Runs on Dispatchers.Default; cancels cleanly when the collector moves on.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeGlance(period: GlancePeriod): Flow<GlanceView> = observeGlanceFrame().flatMapLatest { frame ->
+        flow {
+            storeSettledDays()
+            val zone = ZoneId.systemDefault()
+            val config = frame.config
+            val today = frame.today
+            val coverageDate = frame.earliest?.let { ReportingDay.dateOf(it, zone, config.dayStartHour) }
+            val last = minOf(period.end, today)
+            if (coverageDate == null || maxOf(period.start, coverageDate).isAfter(last)) {
+                emit(Glance.assemble(period, today, coverageDate, emptyList()))
+                return@flow
+            }
+            val first = maxOf(period.start, coverageDate)
+            val liveFrom = today.minusDays(LIVE_DAYS - 1)
+            val storedLast = minOf(last, liveFrom.minusDays(1))
+            val liveFirst = maxOf(first, liveFrom)
+            val stored = if (storedLast.isBefore(first)) flowOf(emptyList()) else observeStoredGlanceDays(first, storedLast, config, zone, frame.earliest, today)
+            val live: Flow<List<GlanceDay>> = if (liveFirst.isAfter(last)) {
+                flowOf(emptyList())
+            } else {
+                val clock = if (today in period) ticker(MINUTE) else flowOf(System.currentTimeMillis())
+                combine(observeLiveSource(config, zone, today, clock), db.wakeTimes().observeBetween(liveFirst.toString(), last.toString())) { (layers, coverage, now), wakes ->
+                    Glance.days(GlancePeriod(GlanceScale.RANGE, liveFirst, last), today, zone, config, now, coverage, layers, wakes.overrides()).toList()
+                }
+            }
+            emitAll(combine(stored, live) { s, l -> Glance.assemble(period, today, coverageDate, s + l) })
+        }
+    }.flowOn(Dispatchers.Default)
+
+    /** Settings, coverage start and today: what a glance restarts on. Checked every minute for the day rollover. */
+    private fun observeGlanceFrame(): Flow<GlanceFrame> =
+        combine(settings.config, db.phoneEvents().observeEarliest(), ticker(MINUTE)) { config, earliest, now ->
+            GlanceFrame(config, earliest, ReportingDay.dateOf(now, ZoneId.systemDefault(), config.dayStartHour))
+        }.distinctUntilChanged()
+
+    private data class GlanceFrame(val config: Config, val earliest: Long?, val today: LocalDate) {
+        val bounds: GlanceBounds
+            get() = GlanceBounds(earliest?.let { minOf(ReportingDay.dateOf(it, ZoneId.systemDefault(), config.dayStartHour), today) } ?: today, today)
+    }
+
+    /**
+     * Stored days [first]..[last] of a glance: rebuilt only when their entries (by a cheap version signal),
+     * the catalog, their wake times or their stored first unlocks change, and not at all when they are the
+     * ones last built.
+     */
+    private fun observeStoredGlanceDays(
+        first: LocalDate,
+        last: LocalDate,
+        config: Config,
+        zone: ZoneId,
+        earliest: Long?,
+        today: LocalDate,
+    ): Flow<List<GlanceDay>> = combine(
+        db.activities().observeVersion(
+            ReportingDay.bounds(first, zone, config.dayStartHour).start,
+            ReportingDay.bounds(last, zone, config.dayStartHour).end,
+        ),
+        db.catalog().observeCategories(),
+        db.catalog().observeSubcategories(),
+        db.wakeTimes().observeBetween(first.toString(), last.toString()),
+        db.storedDays().observeBetween(first.toString(), last.toString()),
+    ) { version, categories, subcategories, wakes, days -> StoredGlanceInputs(version, categories, subcategories, wakes, days) }
+        .distinctUntilChanged()
+        .map { inputs ->
+            val key = StoredGlanceKey(inputs, first, last, config, zone, earliest)
+            glanceMemo.get()?.takeIf { it.first == key }?.second
+                ?: buildStoredGlanceDays(key, today).also { glanceMemo.set(key to it) }
+        }
+
+    /** Builds stored days a calendar month at a time, so each day only filters one month of entries. */
+    private suspend fun buildStoredGlanceDays(key: StoredGlanceKey, today: LocalDate): List<GlanceDay> {
+        val (inputs, first, last, config, zone, earliest) = key
+        val catalog = catalogOf(inputs.categories, inputs.subcategories)
+        val wakes = inputs.wakes.overrides()
+        val now = System.currentTimeMillis()
+        val out = ArrayList<GlanceDay>()
+        var chunkStart = first
+        while (!chunkStart.isAfter(last)) {
+            val chunkEnd = minOf(last, YearMonth.from(chunkStart).atEndOfMonth())
+            val entries = db.activities().overlapping(
+                ReportingDay.bounds(chunkStart, zone, config.dayStartHour).start,
+                ReportingDay.bounds(chunkEnd, zone, config.dayStartHour).end,
+            )
+            val source = storedSource(entries, catalog, inputs.days)
+            for (day in Glance.days(GlancePeriod(GlanceScale.RANGE, chunkStart, chunkEnd), today, zone, config, now, earliest, source, wakes)) {
+                currentCoroutineContext().ensureActive()
+                out += day
+            }
+            chunkStart = chunkEnd.plusDays(1)
+        }
+        return out
+    }
+
+    private data class StoredGlanceInputs(
+        val version: ActivityVersion,
+        val categories: List<CategoryEntity>,
+        val subcategories: List<SubcategoryEntity>,
+        val wakes: List<WakeTimeEntity>,
+        val days: List<StoredDayEntity>,
+    )
+
+    private data class StoredGlanceKey(
+        val inputs: StoredGlanceInputs,
+        val first: LocalDate,
+        val last: LocalDate,
+        val config: Config,
+        val zone: ZoneId,
+        val earliest: Long?,
+    )
+
+    /** The stored days last built for a glance, so coming back to it does not rebuild them. */
+    private val glanceMemo = AtomicReference<Pair<StoredGlanceKey, List<GlanceDay>>?>(null)
+
+    /** Where inference takes over from stored days: the start of yesterday. */
+    private fun liveBoundary(today: LocalDate, zone: ZoneId, config: Config): Long =
+        ReportingDay.bounds(today.minusDays(LIVE_DAYS - 1), zone, config.dayStartHour).start
+
+    /** Inference over the live days, with a day before them so the night's sleep and visits crossing the day start are known. */
+    private fun observeLiveSource(config: Config, zone: ZoneId, today: LocalDate, clock: Flow<Long>): Flow<Triple<Layers, Long?, Long>> =
+        observeLayers(config, zone, liveBoundary(today, zone, config) - DAY, ReportingDay.bounds(today, zone, config.dayStartHour).end, clock)
 
     /** A stored day: its entries, and the phone lane from the raw events. */
     private fun observeStoredDay(date: LocalDate, window: Interval): Flow<Triple<DaySource, Long?, Long>> =
@@ -510,6 +649,12 @@ private fun List<ActivityEntity>.manualBlocks(catalog: Catalog): List<Block> =
     sortedByDescending { it.createdAt }.mapNotNull { it.toBlock(catalog) }
 
 private fun List<ActivityEntity>.clearedTime(): List<Interval> = filter { it.categoryId == null }.map { it.interval }
+
+/** Stored days as a source: their entries are the days, and their stored first unlocks start them. No phone lane. */
+private fun storedSource(entries: List<ActivityEntity>, catalog: Catalog, days: List<StoredDayEntity>): StoredTimeline =
+    StoredTimeline(entries.mapNotNull { it.toBlock(catalog) }, emptyList(), days.mapNotNull { it.firstUnlockAt })
+
+private fun List<WakeTimeEntity>.overrides(): Map<LocalDate, Long> = associate { LocalDate.parse(it.date) to it.at }
 
 /** The stretches vacation mode was on; the one still on ends at [now]. */
 private fun List<VacationEntity>.periods(now: Long): List<Interval> =

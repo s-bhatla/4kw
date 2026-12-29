@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
         /** Open the newest question as soon as the app shows. */
         const val EXTRA_ANSWER = "answer"
         const val TAB_TIMELINE = "timeline"
+        const val TAB_GLANCE = "glance"
         const val TAB_GAPS = "gaps"
         const val TAB_SETTINGS = "settings"
     }

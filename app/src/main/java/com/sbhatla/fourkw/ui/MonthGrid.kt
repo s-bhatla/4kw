@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -76,6 +77,8 @@ fun MonthGrid(
     modifier: Modifier = Modifier,
     /** Bracket the whole week holding [selected] instead of the single day. */
     selectWeek: Boolean = false,
+    /** A span being picked: its first and last days take brackets and collected days outside it dim. */
+    range: ClosedRange<LocalDate>? = null,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(CellGap)) {
         rows.forEach { week ->
@@ -93,8 +96,9 @@ fun MonthGrid(
                         summary = calendar.days[date],
                         inMonth = YearMonth.from(date) == month,
                         isToday = date == calendar.today,
-                        isSelected = !selectWeek && date == selected,
+                        isSelected = if (range != null) date == range.start || date == range.endInclusive else !selectWeek && date == selected,
                         isFuture = date.isAfter(calendar.today),
+                        dimmed = range != null && date !in range,
                         onSelect = onSelect,
                         modifier = Modifier.weight(1f).fillMaxSize(),
                     )
@@ -112,6 +116,7 @@ private fun DayCell(
     isToday: Boolean,
     isSelected: Boolean,
     isFuture: Boolean,
+    dimmed: Boolean,
     onSelect: (LocalDate) -> Unit,
     modifier: Modifier,
 ) {
@@ -146,7 +151,7 @@ private fun DayCell(
 
     Box(base) {
         if (inMonth && !isFuture && bands.isNotEmpty()) {
-            Canvas(Modifier.fillMaxSize()) {
+            Canvas(Modifier.fillMaxSize().alpha(if (dimmed) 0.3f else 1f)) {
                 val total = bands.sumOf { it.ms }.toFloat()
                 var y = 0f
                 bands.forEach { band ->

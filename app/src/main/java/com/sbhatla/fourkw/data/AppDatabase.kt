@@ -69,6 +69,9 @@ interface StoredDayDao {
 
     @Query("SELECT * FROM stored_days")
     fun observeAll(): Flow<List<StoredDayEntity>>
+
+    @Query("SELECT * FROM stored_days WHERE date BETWEEN :from AND :to")
+    fun observeBetween(from: String, to: String): Flow<List<StoredDayEntity>>
 }
 
 @Dao
@@ -105,6 +108,9 @@ interface WakeTimeDao {
 
     @Query("SELECT * FROM wake_times")
     fun observeAll(): Flow<List<WakeTimeEntity>>
+
+    @Query("SELECT * FROM wake_times WHERE date BETWEEN :from AND :to")
+    fun observeBetween(from: String, to: String): Flow<List<WakeTimeEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun set(wake: WakeTimeEntity)
@@ -165,7 +171,16 @@ interface ActivityDao {
 
     @Query("SELECT * FROM activities WHERE startAt < :to AND endAt > :from ORDER BY startAt")
     fun observeOverlapping(from: Long, to: Long): Flow<List<ActivityEntity>>
+
+    /**
+     * A cheap change signal for a span of the stored timeline: entries are only ever inserted (with a new,
+     * never reused id) or deleted, so any change in the span moves the count or the highest id.
+     */
+    @Query("SELECT COUNT(*) AS count, MAX(id) AS maxId FROM activities WHERE startAt < :to AND endAt > :from")
+    fun observeVersion(from: Long, to: Long): Flow<ActivityVersion>
 }
+
+data class ActivityVersion(val count: Int, val maxId: Long?)
 
 @Dao
 interface GapDao {

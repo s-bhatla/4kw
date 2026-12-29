@@ -119,7 +119,7 @@ private fun GapRow(gap: GapInfo, onClick: () -> Unit) {
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(Format.range(gap.interval), style = Mono.Label, color = Ink.Text)
             Text(
-                "${Format.day(gap.interval.start).uppercase()} · ${Format.duration(gap.interval.durationMs).uppercase()}",
+                "${Format.day(gap.interval.start).uppercase()} · ${Format.duration(gap.interval.durationMs)}",
                 Modifier.padding(top = 2.dp),
                 style = Mono.Small,
                 color = Ink.Text2,

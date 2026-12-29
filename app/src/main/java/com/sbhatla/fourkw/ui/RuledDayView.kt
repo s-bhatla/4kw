@@ -136,6 +136,10 @@ internal fun RuledDayView(
     /** Null goes back to the first unlock. */
     onSetWake: (Long?) -> Unit,
     modifier: Modifier = Modifier,
+    /** A stretch to select and scroll to once, when it falls on this day (arriving from Glance). */
+    focus: Interval? = null,
+    /** Called once [focus] has been selected. */
+    onFocusHandled: () -> Unit = {},
 ) {
     val slices = remember(day, wholeDay) { RuledDay.slices(day, RuledDay.shown(day, wholeDay)) }
     val zone = remember { ZoneId.systemDefault() }
@@ -232,6 +236,8 @@ internal fun RuledDayView(
     val tagMeasurer = rememberTextMeasurer()
 
     LaunchedEffect(day.date) {
+        // A stretch arriving from Glance places the day itself.
+        if (focus != null && focus.overlaps(day.window)) return@LaunchedEffect
         val max = snapshotFlow { scroll.maxValue }.first { it in 1 until Int.MAX_VALUE }
         with(density) {
             val rowPx = RowHeight.toPx()
@@ -244,6 +250,23 @@ internal fun RuledDayView(
             }
             scroll.scrollTo(target.toInt().coerceIn(0, max))
         }
+    }
+
+    LaunchedEffect(focus, runs) {
+        val target = focus?.takeIf { it.overlaps(day.window) } ?: return@LaunchedEffect
+        fun startOf(run: Run) = day.window.start + slices[run.first].index * RuledDay.SLICE_MS
+        fun endOf(run: Run) = day.window.start + (slices[run.last].index + 1) * RuledDay.SLICE_MS
+        val run = runs.firstOrNull { target.start >= startOf(it) && target.start < endOf(it) }
+            ?: runs.firstOrNull { target.start < endOf(it) && target.end > startOf(it) }
+        if (run != null) {
+            val max = snapshotFlow { scroll.maxValue }.first { it in 1 until Int.MAX_VALUE }
+            if (run.head.kind != SliceKind.PENDING) selected = run
+            with(density) {
+                val y = KeyHeight.toPx() + run.first * RowHeight.toPx() - scroll.viewportSize * 0.3f
+                scroll.scrollTo(y.toInt().coerceIn(0, max))
+            }
+        }
+        onFocusHandled()
     }
 
     Box(modifier.fillMaxSize()) {

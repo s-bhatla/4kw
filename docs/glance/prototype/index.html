@@ -1,0 +1,1688 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>4kw · Glance prototype</title>
+<style>
+@font-face{font-family:"Martian Mono";src:url("../../../app/src/main/res/font/martian_mono.ttf") format("truetype");font-weight:100 800;font-stretch:75% 112.5%;font-display:block}
+@font-face{font-family:"Roboto Flex";src:url("../../../app/src/main/res/font/roboto_flex.ttf") format("truetype");font-weight:100 1000;font-stretch:25% 151%;font-display:block}
+:root{
+  --ground:#0E0E0F;--s1:#151517;--s2:#1C1D20;--s3:#24252A;--s4:#2C2D33;--outline:#33353B;--hairline:#2A2C31;
+  --text:#E9E9EC;--text2:#9C9EA6;--text3:#7E818A;--red:#E5483D;--unknown:#4A4C53;
+  --mono:"Martian Mono",ui-monospace,monospace;--sans:"Roboto Flex",Roboto,system-ui,sans-serif;
+  --ease:cubic-bezier(.4,0,.2,1);
+  color-scheme:dark;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:#070708;color:var(--text);font-family:var(--sans);display:grid;place-items:center;gap:14px;padding:24px 0;-webkit-font-smoothing:antialiased}
+::selection{background:var(--s4);color:var(--text)}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:inherit}
+:focus-visible{outline:2px solid var(--text);outline-offset:-2px;border-radius:2px}
+ol{list-style:none}
+.mono-tiny{font:500 9px/11px var(--mono);font-variation-settings:"wdth" 87.5;letter-spacing:.06em}
+.phone{position:relative;width:393px;height:852px;background:var(--ground);border:1px solid var(--hairline);border-radius:28px;overflow:hidden;display:flex;flex-direction:column}
+.caption{font:500 11px/16px var(--sans);color:var(--text3);letter-spacing:.01em}
+
+/* status bar */
+.statusbar{height:28px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:4px 20px 0;font:500 12px/1 var(--sans);color:var(--text)}
+
+/* scale row */
+.scale{height:48px;flex:none;display:flex;align-items:center;padding:0 8px}
+.scale-tab{height:48px;padding:0 8px;font:400 10px/13px var(--mono);font-variation-settings:"wdth" 87.5;letter-spacing:.06em;color:var(--text3);position:relative}
+.scale-tab span{position:relative;display:inline-block}
+.scale-tab[aria-selected="true"]{color:var(--text)}
+.scale-tab[aria-selected="true"] span::after{--o:5px;--oy:4px;--l:5px}
+.scale-cap{margin-left:auto;padding-right:8px;font:500 11px/16px var(--sans);color:var(--text3);letter-spacing:.02em}
+
+/* corner brackets: 4 L-ticks drawn outside the element */
+.brk::after,.scale-tab[aria-selected="true"] span::after{
+  content:"";position:absolute;pointer-events:none;
+  inset:calc(-1*var(--oy,var(--o,4px))) calc(-1*var(--o,4px));
+  --w:1.5px;--L:var(--l,7px);
+  background:
+    linear-gradient(var(--bc,var(--text)) 0 0) left top/var(--L) var(--w) no-repeat,
+    linear-gradient(var(--bc,var(--text)) 0 0) left top/var(--w) var(--L) no-repeat,
+    linear-gradient(var(--bc,var(--text)) 0 0) right top/var(--L) var(--w) no-repeat,
+    linear-gradient(var(--bc,var(--text)) 0 0) right top/var(--w) var(--L) no-repeat,
+    linear-gradient(var(--bc,var(--text)) 0 0) left bottom/var(--L) var(--w) no-repeat,
+    linear-gradient(var(--bc,var(--text)) 0 0) left bottom/var(--w) var(--L) no-repeat,
+    linear-gradient(var(--bc,var(--text)) 0 0) right bottom/var(--L) var(--w) no-repeat,
+    linear-gradient(var(--bc,var(--text)) 0 0) right bottom/var(--w) var(--L) no-repeat;
+}
+
+/* period row */
+.period{height:56px;flex:none;display:grid;grid-template-columns:48px 1fr 48px;align-items:center;padding:0 4px;border-bottom:1px solid transparent;position:relative}
+.period.scrolled{border-bottom-color:var(--hairline)}
+.icon-btn{width:48px;height:48px;display:grid;place-items:center;border-radius:24px;color:var(--text)}
+.icon-btn svg{width:24px;height:24px;fill:currentColor}
+.icon-btn:disabled{color:var(--outline);cursor:default}
+.icon-btn:not(:disabled):hover{background:var(--s1)}
+.period-label{justify-self:center;display:flex;align-items:center;gap:10px;height:48px;padding:0 10px;border-radius:2px}
+.period-label:hover{background:var(--s1)}
+.tag{font:400 10px/13px var(--mono);font-variation-settings:"wdth" 87.5;letter-spacing:.06em;color:var(--text2);border:1px solid var(--outline);border-radius:2px;padding:3px 5px}
+.tag:empty{display:none}
+.plabel{font:500 14px/18px var(--mono);font-variation-settings:"wdth" 112.5;letter-spacing:.06em;color:var(--text);white-space:nowrap}
+.progress{position:absolute;left:0;right:0;bottom:-1px;height:1px;background:var(--text);transform-origin:left;transform:scaleX(0);opacity:0}
+
+/* scroll area */
+.scroll{flex:1;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--outline) transparent}
+.scroll::-webkit-scrollbar{width:3px}.scroll::-webkit-scrollbar-thumb{background:var(--outline);border-radius:2px}
+.content{transition:opacity .15s var(--ease)}
+.content.stale{opacity:.5;pointer-events:none}
+
+/* summary: ring + stats */
+.summary{display:grid;grid-template-columns:168px 1fr;gap:24px;align-items:center;padding:12px 16px 20px}
+.ring-wrap{position:relative;width:168px;height:168px;touch-action:pan-y}
+.ring{width:168px;height:168px;display:block;overflow:visible}
+.ring .wedge-label{font:600 10px/1 var(--mono);font-variation-settings:"wdth" 87.5;fill:var(--ground)}
+.ring .wedge-label.on-unknown{fill:var(--text2)}
+.ring-centre{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;pointer-events:none}
+.ring-h{font:300 26px/1 var(--mono);font-variation-settings:"wdth" 112.5;letter-spacing:-.02em;color:var(--text)}
+.ring-m{margin-top:7px;font:500 9px/11px var(--mono);font-variation-settings:"wdth" 87.5;letter-spacing:.06em;color:var(--text3)}
+.stats{display:grid;gap:14px;align-content:center}
+.stat dt{font:500 11px/16px var(--sans);color:var(--text3);letter-spacing:.02em}
+.stat dd{font:500 14px/18px var(--mono);font-variation-settings:"wdth" 112.5;letter-spacing:.06em;color:var(--text)}
+.stat .of{display:block;font:500 11px/16px var(--sans);color:var(--text3);letter-spacing:.02em;margin-top:2px}
+.stats-note{font:500 11px/16px var(--sans);color:var(--text3);letter-spacing:.02em}
+.stats-note:empty{display:none}
+
+/* list */
+.list{display:flex;flex-direction:column;border-top:1px solid var(--hairline);margin:0 16px;padding-bottom:24px}
+.list-head{order:-1;height:40px;display:flex;align-items:center;gap:0}
+.metric{display:flex;margin-left:-8px;margin-right:auto}
+.metric-tab:disabled{color:var(--outline);cursor:default}
+.metric-cap{order:-1;margin:-2px 0 10px;font:500 11px/16px var(--sans);color:var(--text3);letter-spacing:.02em}
+.metric-cap:empty{display:none}
+.list.per-day .col-time,.list.per-day .col-pct{width:56px}
+.list.per-day .c-time{width:56px;color:var(--text)}
+.list.per-day .c-pct{width:56px;font:500 11px/13px var(--mono);font-variation-settings:"wdth" 112.5;letter-spacing:0}
+.list.per-day .g-time,.list.per-day .g-count{width:56px;color:var(--text2)}
+.col{font:500 9px/11px var(--mono);font-variation-settings:"wdth" 87.5;letter-spacing:.06em;color:var(--text3);text-align:right}
+.col-time{width:64px}.col-pct{width:38px;margin-right:36px}
+.include-all{display:block;height:40px;margin:-4px 0 -14px;padding:0;font:500 14px/20px var(--sans);color:var(--text);letter-spacing:.01em}
+.include-all:hover{text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--outline)}
+
+.cat{border-top:1px solid var(--hairline);margin-left:40px}
+.cat-row{display:flex;align-items:center;min-height:56px;margin-left:-40px;background:var(--ground);position:relative}
+.cat.open>.cat-row{position:sticky;top:0;z-index:2;box-shadow:0 1px 0 var(--hairline)}
+.check{width:48px;height:48px;margin-left:-6px;margin-right:-2px;display:grid;place-items:center;cursor:pointer;flex:none;position:relative}
+.check input{position:absolute;opacity:0;width:100%;height:100%;cursor:pointer;margin:0}
+.box{width:18px;height:18px;border-radius:2px;border:2px solid var(--c);display:grid;place-items:center;transition:background-color .12s var(--ease)}
+.tick{width:18px;height:18px;fill:none;stroke:var(--ground);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;opacity:0}
+.check input:checked+.box{background:var(--c)}
+.check input:checked+.box .tick{opacity:1}
+.check input:focus-visible+.box{outline:2px solid var(--text);outline-offset:3px}
+.check:hover .box{box-shadow:0 0 0 10px rgba(233,233,236,.06)}
+.unknown .box{border:1.5px dashed var(--text3)}
+.unknown .check input:checked+.box{background:none}
+.unknown .tick{stroke:var(--text2)}
+.cat-open{flex:1;min-height:56px;display:flex;align-items:center;padding:8px 0}
+.c-text{flex:1;min-width:0;display:grid;gap:1px}
+.c-name{font:500 14px/20px var(--sans);letter-spacing:.006em;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c-sub{font:500 11px/16px var(--sans);letter-spacing:.02em;color:var(--text3)}
+.c-time{width:64px;text-align:right;font:500 11px/13px var(--mono);font-variation-settings:"wdth" 112.5;color:var(--text2)}
+.c-pct{width:38px;text-align:right;font:500 14px/18px var(--mono);font-variation-settings:"wdth" 112.5;letter-spacing:.06em;color:var(--text)}
+.chev{width:24px;height:24px;margin-left:6px;margin-right:6px;fill:var(--text2);flex:none;transition:transform .22s var(--ease)}
+[aria-expanded="true"]>.chev{transform:rotate(180deg)}
+.cat.excluded .c-name,.cat.excluded .c-time,.cat.excluded .c-pct{color:var(--text3)}
+.cat.excluded .cat-body{color:var(--text3)}
+.cat-open:hover .c-name{text-decoration:underline;text-decoration-color:var(--outline);text-underline-offset:4px}
+
+.cat-body{padding-bottom:6px}
+.grp-row{width:100%;min-height:48px;display:flex;align-items:center}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--g);margin:0 9px 0 3px;flex:none}
+.unspecified>.grp-row .dot{background:none;border:1.4px dashed var(--g)}
+.g-name{flex:1;font:400 14px/20px var(--sans);letter-spacing:.016em;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.unspecified .g-name{color:var(--text3)}
+.g-time{width:64px;text-align:right;font:400 10px/13px var(--mono);font-variation-settings:"wdth" 87.5;letter-spacing:.06em;color:var(--text2)}
+.g-count{width:38px;text-align:right;font:400 10px/13px var(--mono);font-variation-settings:"wdth" 87.5;letter-spacing:.06em;color:var(--text3)}
+.grp-row .chev{fill:var(--text3)}
+.cat.flat .grp-row{display:none}
+
+.ledger{margin-left:8px;border-left:1px solid var(--hairline);padding-left:0}
+.cat.flat .ledger{margin-left:-28px;border-left:0}
+.stretch-btn{width:100%;min-height:48px;display:grid;grid-template-columns:82px 1fr auto;column-gap:4px;align-content:center;padding:6px 74px 6px 12px;position:relative}
+.cat.flat .stretch-btn{padding-left:40px}
+.stretch-btn:hover{background:var(--s1)}
+.s-date{grid-column:1;font:400 10px/13px var(--mono);font-variation-settings:"wdth" 87.5;letter-spacing:.06em;color:var(--text2);visibility:hidden}
+.stretch.first .s-date{visibility:visible}
+.s-range{grid-column:2;font:400 10px/13px var(--mono);font-variation-settings:"wdth" 87.5;letter-spacing:.06em;color:var(--text)}
+.s-dur{position:absolute;right:36px;top:50%;transform:translateY(-50%);width:38px;text-align:right;font:400 10px/13px var(--mono);font-variation-settings:"wdth" 87.5;letter-spacing:.06em;color:var(--text2)}
+.stretch:has(.s-note) .s-dur{top:20px;transform:none}
+.s-note{grid-column:2/4;font:500 11px/16px var(--sans);letter-spacing:.02em;color:var(--text3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.now{color:var(--text);font-weight:600}
+.cat.excluded .s-range,.cat.excluded .g-name{color:var(--text3)}
+.more-btn{height:48px;padding:0 12px;font:500 14px/20px var(--sans);color:var(--text);letter-spacing:.01em}
+.more-btn .n{font:400 10px/13px var(--mono);font-variation-settings:"wdth" 87.5;letter-spacing:.06em;color:var(--text3);margin-left:6px}
+.cat.unknown{border-top-color:var(--outline)}
+.cat.unknown .grp-row{display:none}
+.cat.unknown .ledger{margin-left:-28px;border-left:0}
+.cat.unknown .stretch-btn{padding-left:40px}
+
+.empty{padding:28px 0 8px;font:400 14px/20px var(--sans);color:var(--text2);letter-spacing:.016em;max-width:32ch}
+.empty:empty{display:none}
+
+/* nav bar */
+.navbar{height:80px;flex:none;background:var(--s2);display:grid;grid-template-columns:repeat(5,1fr);padding-top:12px}
+.nav-item{display:flex;flex-direction:column;align-items:center;gap:4px;font:500 12px/16px var(--sans);color:var(--text2);letter-spacing:.04em}
+.nav-ind{width:64px;height:32px;border-radius:16px;display:grid;place-items:center}
+.nav-ind svg{width:24px;height:24px;fill:currentColor}
+.nav-item[aria-current="page"]{color:var(--text)}
+.nav-item[aria-current="page"] .nav-ind{background:var(--s3)}
+.gesture{position:absolute;bottom:6px;left:50%;width:108px;height:4px;margin-left:-54px;border-radius:2px;background:var(--text2);pointer-events:none}
+
+/* sheet */
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.55);opacity:0;transition:opacity .22s var(--ease);z-index:5}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--s2);border-radius:28px 28px 0 0;padding:0 20px 24px;transform:translateY(100%);transition:transform .26s var(--ease);z-index:6}
+.sheet-open .scrim{opacity:1}.sheet-open .sheet{transform:none}
+.handle{width:32px;height:4px;border-radius:2px;background:var(--outline);margin:10px auto 22px}
+.sheet h3{outline:none;font:500 16px/24px var(--sans);letter-spacing:.01em}
+.draft{display:block;margin-top:2px;font:400 10px/13px var(--mono);font-variation-settings:"wdth" 87.5;letter-spacing:.06em;color:var(--text2);min-height:13px}
+.pager{display:flex;align-items:center;margin:18px 0 4px}
+.pager .plabel{margin-right:auto}
+.wk{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;margin-bottom:4px}
+.wk span{font:500 9px/11px var(--mono);font-variation-settings:"wdth" 87.5;letter-spacing:.06em;color:var(--text3);padding-left:3px}
+.grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;position:relative}
+.cell{height:38px;border-radius:2px;position:relative;background:var(--s1)}
+.cell.filled{cursor:pointer}
+.cell.future{background:none;box-shadow:inset 0 0 0 1px var(--hairline);cursor:default}
+.cell.blank{background:none}
+.cell .d{position:absolute;top:2px;left:2px;padding:1px 2px;border-radius:1px;font:500 9px/11px var(--mono);font-variation-settings:"wdth" 87.5;letter-spacing:.06em;color:var(--text3)}
+.cell.filled .d{color:var(--text);background:rgba(14,14,15,.62)}
+.cell.dim{opacity:.3}
+.cell.sel::after{--o:3px;--l:7px}
+.weekmark{position:absolute;pointer-events:none}
+.weekmark::after{--o:3px;--l:7px}
+.hint{margin-top:12px;font:500 11px/16px var(--sans);letter-spacing:.02em;color:var(--text3);min-height:16px}
+.months{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:18px}
+.month{height:64px;border-radius:2px;background:var(--s1);padding:8px;display:flex;flex-direction:column;justify-content:space-between;position:relative}
+.month.has{background:var(--s3);cursor:pointer}
+.month.future{background:none;box-shadow:inset 0 0 0 1px var(--hairline)}
+.month .mn{font:500 12px/16px var(--sans);letter-spacing:.03em;color:var(--text3)}
+.month.has .mn{color:var(--text)}
+.month.sel::after{--o:3px;--l:7px}
+.strip{height:6px;border-radius:1px;overflow:hidden}
+.years{margin-top:18px;display:grid;gap:8px}
+.year{height:56px;display:grid;grid-template-columns:72px 1fr;align-items:center;gap:16px;padding:0 10px;border-radius:2px;position:relative;cursor:pointer}
+.year .plabel{font-size:14px}
+.year.sel::after{--o:0px;--l:7px}
+.actions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
+.btn-text{height:40px;padding:0 12px;border-radius:20px;font:500 14px/20px var(--sans);letter-spacing:.01em;color:var(--text)}
+.btn-text:hover{background:var(--s3)}
+.btn-fill{height:40px;padding:0 24px;border-radius:20px;background:var(--text);color:var(--ground);font:500 14px/20px var(--sans);letter-spacing:.01em}
+.btn-fill:disabled{background:var(--s4);color:var(--text3);cursor:default}
+
+/* durations: mono figures, quiet lowercase units */
+.u{font-size:.78em;color:var(--text3);margin-left:1px;letter-spacing:0}
+.ring-h .u{font-size:.62em}
+.ring-m{letter-spacing:0}
+.ring-m .w{font:500 11px/1 var(--sans);letter-spacing:.02em;color:var(--text3)}
+.c-time,.col-time,.g-time{width:70px}
+.list.per-day .c-time,.list.per-day .c-pct,.list.per-day .col-time,.list.per-day .col-pct,.list.per-day .g-time,.list.per-day .g-count{width:64px}
+
+@media (prefers-reduced-motion:reduce){*{transition-duration:0s!important}}
+.toast{position:absolute;left:50%;bottom:96px;transform:translate(-50%,8px);background:var(--text);color:var(--ground);font:500 14px/20px var(--sans);letter-spacing:.01em;padding:14px 16px;border-radius:4px;opacity:0;pointer-events:none;transition:opacity .18s var(--ease),transform .18s var(--ease);white-space:nowrap;z-index:8}.toast.on{opacity:1;transform:translate(-50%,0)}</style>
+</head>
+<body>
+<main class="phone" aria-label="Glance">
+  <div class="statusbar" aria-hidden="true"><span>17:01</span><span>71%</span></div>
+
+  <header class="controls">
+    <div class="scale" role="tablist" aria-label="Scale">
+      <button type="button" role="tab" class="scale-tab" data-scale="day" aria-selected="false"><span>DAY</span></button>
+      <button type="button" role="tab" class="scale-tab" data-scale="week" aria-selected="true"><span>WEEK</span></button>
+      <button type="button" role="tab" class="scale-tab" data-scale="month" aria-selected="false"><span>MONTH</span></button>
+      <button type="button" role="tab" class="scale-tab" data-scale="year" aria-selected="false"><span>YEAR</span></button>
+      <button type="button" role="tab" class="scale-tab" data-scale="range" aria-selected="false"><span>RANGE</span></button>
+      <span class="scale-cap">% of waking time</span>
+    </div>
+    <div class="period">
+      <button type="button" class="icon-btn prev" aria-label="Previous period"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.41 16.59 10.83 12l4.58-4.59L14 6l-6 6 6 6z"/></svg></button>
+      <button type="button" class="period-label" aria-label="Choose the period"><span class="tag">W52</span><span class="plabel">DEC 20 – 26</span></button>
+      <button type="button" class="icon-btn next" aria-label="Next period"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6z"/></svg></button>
+      <span class="progress" aria-hidden="true"></span>
+    </div>
+  </header>
+
+  <div class="scroll">
+    <div class="content">
+      <section class="summary" aria-label="Waking time">
+        <div class="ring-wrap">
+          <svg class="ring" viewBox="0 0 168 168" role="img" aria-label="Waking time">
+            <circle cx="84" cy="84" r="71" fill="none" stroke="#2A2C31" stroke-width="26"/>
+            <g class="slices"></g><g class="split"></g><g class="labels"></g>
+          </svg>
+          <div class="ring-centre"><span class="ring-h">97H</span><span class="ring-m">23M AWAKE</span></div>
+        </div>
+        <dl class="stats"></dl>
+      </section>
+
+      <section class="list" aria-label="By category">
+        <div class="list-head">
+          <div class="metric" role="tablist" aria-label="Figures">
+            <button type="button" role="tab" class="scale-tab metric-tab" data-metric="total" aria-selected="true"><span>TOTAL</span></button>
+            <button type="button" role="tab" class="scale-tab metric-tab" data-metric="perday" aria-selected="false"><span>PER DAY</span></button>
+          </div>
+          <span class="col col-time">TIME</span><span class="col col-pct">%</span>
+        </div>
+        <p class="metric-cap"></p>
+        <p class="empty"></p>
+    <div class="cat" data-cat="work" style="--c:#4C8DF6">
+      <div class="cat-row">
+        <label class="check"><input type="checkbox" checked aria-label="Include Work in the chart"><span class="box"><svg class="tick" viewBox="0 0 18 18" aria-hidden="true"><path d="M3.8 9.3 7.3 12.8 14.3 5.6"/></svg></span></label>
+        <button type="button" class="cat-open" aria-expanded="false">
+          <span class="c-text"><span class="c-name">Work</span><span class="c-sub">20 stretches · 2 kinds</span></span>
+          <span class="c-time">36H32</span><span class="c-pct">37</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+      </div>
+      <div class="cat-body" hidden>
+      <div class="grp" data-grp="Office" style="--g:#3A7AE1">
+        <button type="button" class="grp-row" aria-expanded="false">
+          <span class="dot" aria-hidden="true"></span><span class="g-name">Office</span><span class="g-time">31H02</span><span class="g-count">12</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <ol class="ledger" hidden>
+          <li class="stretch first" data-date="2026-12-21" data-s="596" data-e="780">
+            <button type="button" class="stretch-btn" aria-label="MON 21 DEC, 09:56 to 13:00, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">MON 21 DEC</span><span class="s-range">09:56 – 13:00</span><span class="s-dur">3H04</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-21" data-s="819" data-e="933">
+            <button type="button" class="stretch-btn" aria-label="MON 21 DEC, 13:39 to 15:33, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">MON 21 DEC</span><span class="s-range">13:39 – 15:33</span><span class="s-dur">1H54</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-21" data-s="957" data-e="1072">
+            <button type="button" class="stretch-btn" aria-label="MON 21 DEC, 15:57 to 17:52, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">MON 21 DEC</span><span class="s-range">15:57 – 17:52</span><span class="s-dur">1H55</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-22" data-s="515" data-e="780">
+            <button type="button" class="stretch-btn" aria-label="TUE 22 DEC, 08:35 to 13:00, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">TUE 22 DEC</span><span class="s-range">08:35 – 13:00</span><span class="s-dur">4H25</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-22" data-s="825" data-e="940">
+            <button type="button" class="stretch-btn" aria-label="TUE 22 DEC, 13:45 to 15:40, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">TUE 22 DEC</span><span class="s-range">13:45 – 15:40</span><span class="s-dur">1H55</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-22" data-s="965" data-e="1089">
+            <button type="button" class="stretch-btn" aria-label="TUE 22 DEC, 16:05 to 18:09, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">TUE 22 DEC</span><span class="s-range">16:05 – 18:09</span><span class="s-dur">2H04</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-23" data-s="585" data-e="780">
+            <button type="button" class="stretch-btn" aria-label="WED 23 DEC, 09:45 to 13:00, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">WED 23 DEC</span><span class="s-range">09:45 – 13:00</span><span class="s-dur">3H15</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-23" data-s="814" data-e="915">
+            <button type="button" class="stretch-btn" aria-label="WED 23 DEC, 13:34 to 15:15, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">WED 23 DEC</span><span class="s-range">13:34 – 15:15</span><span class="s-dur">1H41</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-23" data-s="935" data-e="1074">
+            <button type="button" class="stretch-btn" aria-label="WED 23 DEC, 15:35 to 17:54, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">WED 23 DEC</span><span class="s-range">15:35 – 17:54</span><span class="s-dur">2H19</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-24" data-s="519" data-e="780">
+            <button type="button" class="stretch-btn" aria-label="THU 24 DEC, 08:39 to 13:00, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">THU 24 DEC</span><span class="s-range">08:39 – 13:00</span><span class="s-dur">4H21</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-24" data-s="810" data-e="920">
+            <button type="button" class="stretch-btn" aria-label="THU 24 DEC, 13:30 to 15:20, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">THU 24 DEC</span><span class="s-range">13:30 – 15:20</span><span class="s-dur">1H50</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-24" data-s="938" data-e="1077">
+            <button type="button" class="stretch-btn" aria-label="THU 24 DEC, 15:38 to 17:57, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">THU 24 DEC</span><span class="s-range">15:38 – 17:57</span><span class="s-dur">2H19</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-28" data-s="587" data-e="780">
+            <button type="button" class="stretch-btn" aria-label="MON 28 DEC, 09:47 to 13:00, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">MON 28 DEC</span><span class="s-range">09:47 – 13:00</span><span class="s-dur">3H13</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-28" data-s="812" data-e="930">
+            <button type="button" class="stretch-btn" aria-label="MON 28 DEC, 13:32 to 15:30, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">MON 28 DEC</span><span class="s-range">13:32 – 15:30</span><span class="s-dur">1H58</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-28" data-s="945" data-e="1088">
+            <button type="button" class="stretch-btn" aria-label="MON 28 DEC, 15:45 to 18:08, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">MON 28 DEC</span><span class="s-range">15:45 – 18:08</span><span class="s-dur">2H23</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-29" data-s="520" data-e="780">
+            <button type="button" class="stretch-btn" aria-label="TUE 29 DEC, 08:40 to 13:00, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">TUE 29 DEC</span><span class="s-range">08:40 – 13:00</span><span class="s-dur">4H20</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-29" data-s="815" data-e="921">
+            <button type="button" class="stretch-btn" aria-label="TUE 29 DEC, 13:35 to 15:21, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">TUE 29 DEC</span><span class="s-range">13:35 – 15:21</span><span class="s-dur">1H46</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-29" data-s="938" data-e="1021" data-ongoing>
+            <button type="button" class="stretch-btn" aria-label="TUE 29 DEC, 15:38 to now, Nexus Park · place. Opens in Timeline.">
+              <span class="s-date">TUE 29 DEC</span><span class="s-range">15:38 – <span class="now">NOW</span></span><span class="s-dur">1H23</span><span class="s-note">Nexus Park · place</span>
+            </button>
+          </li>
+          <li class="more" hidden><button type="button" class="more-btn">Show 30 more</button></li>
+        </ol>
+      </div>
+      <div class="grp" data-grp="Commute" style="--g:#89B6FE">
+        <button type="button" class="grp-row" aria-expanded="false">
+          <span class="dot" aria-hidden="true"></span><span class="g-name">Commute</span><span class="g-time">5H30</span><span class="g-count">8</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <ol class="ledger" hidden>
+          <li class="stretch first" data-date="2026-12-21" data-s="555" data-e="596">
+            <button type="button" class="stretch-btn" aria-label="MON 21 DEC, 09:15 to 09:56. Opens in Timeline.">
+              <span class="s-date">MON 21 DEC</span><span class="s-range">09:15 – 09:56</span><span class="s-dur">41M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-21" data-s="1072" data-e="1109">
+            <button type="button" class="stretch-btn" aria-label="MON 21 DEC, 17:52 to 18:29. Opens in Timeline.">
+              <span class="s-date">MON 21 DEC</span><span class="s-range">17:52 – 18:29</span><span class="s-dur">37M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-22" data-s="475" data-e="515">
+            <button type="button" class="stretch-btn" aria-label="TUE 22 DEC, 07:55 to 08:35. Opens in Timeline.">
+              <span class="s-date">TUE 22 DEC</span><span class="s-range">07:55 – 08:35</span><span class="s-dur">40M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-22" data-s="1089" data-e="1133">
+            <button type="button" class="stretch-btn" aria-label="TUE 22 DEC, 18:09 to 18:53. Opens in Timeline.">
+              <span class="s-date">TUE 22 DEC</span><span class="s-range">18:09 – 18:53</span><span class="s-dur">44M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-23" data-s="542" data-e="585">
+            <button type="button" class="stretch-btn" aria-label="WED 23 DEC, 09:02 to 09:45. Opens in Timeline.">
+              <span class="s-date">WED 23 DEC</span><span class="s-range">09:02 – 09:45</span><span class="s-dur">43M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-23" data-s="1074" data-e="1110">
+            <button type="button" class="stretch-btn" aria-label="WED 23 DEC, 17:54 to 18:30. Opens in Timeline.">
+              <span class="s-date">WED 23 DEC</span><span class="s-range">17:54 – 18:30</span><span class="s-dur">36M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-24" data-s="474" data-e="519">
+            <button type="button" class="stretch-btn" aria-label="THU 24 DEC, 07:54 to 08:39. Opens in Timeline.">
+              <span class="s-date">THU 24 DEC</span><span class="s-range">07:54 – 08:39</span><span class="s-dur">45M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-24" data-s="1077" data-e="1121">
+            <button type="button" class="stretch-btn" aria-label="THU 24 DEC, 17:57 to 18:41. Opens in Timeline.">
+              <span class="s-date">THU 24 DEC</span><span class="s-range">17:57 – 18:41</span><span class="s-dur">44M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-28" data-s="546" data-e="587">
+            <button type="button" class="stretch-btn" aria-label="MON 28 DEC, 09:06 to 09:47. Opens in Timeline.">
+              <span class="s-date">MON 28 DEC</span><span class="s-range">09:06 – 09:47</span><span class="s-dur">41M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-28" data-s="1088" data-e="1125">
+            <button type="button" class="stretch-btn" aria-label="MON 28 DEC, 18:08 to 18:45. Opens in Timeline.">
+              <span class="s-date">MON 28 DEC</span><span class="s-range">18:08 – 18:45</span><span class="s-dur">37M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-29" data-s="475" data-e="520">
+            <button type="button" class="stretch-btn" aria-label="TUE 29 DEC, 07:55 to 08:40. Opens in Timeline.">
+              <span class="s-date">TUE 29 DEC</span><span class="s-range">07:55 – 08:40</span><span class="s-dur">45M</span>
+            </button>
+          </li>
+          <li class="more" hidden><button type="button" class="more-btn">Show 30 more</button></li>
+        </ol>
+      </div>
+      </div>
+    </div>
+    <div class="cat" data-cat="meals" style="--c:#F2C94C">
+      <div class="cat-row">
+        <label class="check"><input type="checkbox" checked aria-label="Include Meals in the chart"><span class="box"><svg class="tick" viewBox="0 0 18 18" aria-hidden="true"><path d="M3.8 9.3 7.3 12.8 14.3 5.6"/></svg></span></label>
+        <button type="button" class="cat-open" aria-expanded="false">
+          <span class="c-text"><span class="c-name">Meals</span><span class="c-sub">21 stretches</span></span>
+          <span class="c-time">13H26</span><span class="c-pct">14</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+      </div>
+      <div class="cat-body" hidden>
+      <div class="grp unspecified" data-grp="_none" style="--g:#F2C94C">
+        <button type="button" class="grp-row" aria-expanded="false">
+          <span class="dot" aria-hidden="true"></span><span class="g-name">Unspecified</span><span class="g-time">13H26</span><span class="g-count">21</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <ol class="ledger" hidden>
+          <li class="stretch first" data-date="2026-12-20" data-s="580" data-e="621">
+            <button type="button" class="stretch-btn" aria-label="SUN 20 DEC, 09:40 to 10:21. Opens in Timeline.">
+              <span class="s-date">SUN 20 DEC</span><span class="s-range">09:40 – 10:21</span><span class="s-dur">41M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-20" data-s="793" data-e="836">
+            <button type="button" class="stretch-btn" aria-label="SUN 20 DEC, 13:13 to 13:56. Opens in Timeline.">
+              <span class="s-date">SUN 20 DEC</span><span class="s-range">13:13 – 13:56</span><span class="s-dur">43M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-20" data-s="1121" data-e="1161">
+            <button type="button" class="stretch-btn" aria-label="SUN 20 DEC, 18:41 to 19:21. Opens in Timeline.">
+              <span class="s-date">SUN 20 DEC</span><span class="s-range">18:41 – 19:21</span><span class="s-dur">40M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-21" data-s="523" data-e="555">
+            <button type="button" class="stretch-btn" aria-label="MON 21 DEC, 08:43 to 09:15. Opens in Timeline.">
+              <span class="s-date">MON 21 DEC</span><span class="s-range">08:43 – 09:15</span><span class="s-dur">32M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-21" data-s="780" data-e="819">
+            <button type="button" class="stretch-btn" aria-label="MON 21 DEC, 13:00 to 13:39, Office canteen. Opens in Timeline.">
+              <span class="s-date">MON 21 DEC</span><span class="s-range">13:00 – 13:39</span><span class="s-dur">39M</span><span class="s-note">Office canteen</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-21" data-s="1175" data-e="1207">
+            <button type="button" class="stretch-btn" aria-label="MON 21 DEC, 19:35 to 20:07. Opens in Timeline.">
+              <span class="s-date">MON 21 DEC</span><span class="s-range">19:35 – 20:07</span><span class="s-dur">32M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-22" data-s="443" data-e="475">
+            <button type="button" class="stretch-btn" aria-label="TUE 22 DEC, 07:23 to 07:55. Opens in Timeline.">
+              <span class="s-date">TUE 22 DEC</span><span class="s-range">07:23 – 07:55</span><span class="s-dur">32M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-22" data-s="780" data-e="825">
+            <button type="button" class="stretch-btn" aria-label="TUE 22 DEC, 13:00 to 13:45, Office canteen. Opens in Timeline.">
+              <span class="s-date">TUE 22 DEC</span><span class="s-range">13:00 – 13:45</span><span class="s-dur">45M</span><span class="s-note">Office canteen</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-22" data-s="1175" data-e="1211">
+            <button type="button" class="stretch-btn" aria-label="TUE 22 DEC, 19:35 to 20:11. Opens in Timeline.">
+              <span class="s-date">TUE 22 DEC</span><span class="s-range">19:35 – 20:11</span><span class="s-dur">36M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-23" data-s="508" data-e="542">
+            <button type="button" class="stretch-btn" aria-label="WED 23 DEC, 08:28 to 09:02. Opens in Timeline.">
+              <span class="s-date">WED 23 DEC</span><span class="s-range">08:28 – 09:02</span><span class="s-dur">34M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-23" data-s="780" data-e="814">
+            <button type="button" class="stretch-btn" aria-label="WED 23 DEC, 13:00 to 13:34, Office canteen. Opens in Timeline.">
+              <span class="s-date">WED 23 DEC</span><span class="s-range">13:00 – 13:34</span><span class="s-dur">34M</span><span class="s-note">Office canteen</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-23" data-s="1148" data-e="1193">
+            <button type="button" class="stretch-btn" aria-label="WED 23 DEC, 19:08 to 19:53. Opens in Timeline.">
+              <span class="s-date">WED 23 DEC</span><span class="s-range">19:08 – 19:53</span><span class="s-dur">45M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-24" data-s="450" data-e="474">
+            <button type="button" class="stretch-btn" aria-label="THU 24 DEC, 07:30 to 07:54. Opens in Timeline.">
+              <span class="s-date">THU 24 DEC</span><span class="s-range">07:30 – 07:54</span><span class="s-dur">24M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-24" data-s="780" data-e="810">
+            <button type="button" class="stretch-btn" aria-label="THU 24 DEC, 13:00 to 13:30, Office canteen. Opens in Timeline.">
+              <span class="s-date">THU 24 DEC</span><span class="s-range">13:00 – 13:30</span><span class="s-dur">30M</span><span class="s-note">Office canteen</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-24" data-s="1148" data-e="1181">
+            <button type="button" class="stretch-btn" aria-label="THU 24 DEC, 19:08 to 19:41. Opens in Timeline.">
+              <span class="s-date">THU 24 DEC</span><span class="s-range">19:08 – 19:41</span><span class="s-dur">33M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-25" data-s="568" data-e="611">
+            <button type="button" class="stretch-btn" aria-label="FRI 25 DEC, 09:28 to 10:11. Opens in Timeline.">
+              <span class="s-date">FRI 25 DEC</span><span class="s-range">09:28 – 10:11</span><span class="s-dur">43M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-25" data-s="819" data-e="878">
+            <button type="button" class="stretch-btn" aria-label="FRI 25 DEC, 13:39 to 14:38, Christmas lunch. Opens in Timeline.">
+              <span class="s-date">FRI 25 DEC</span><span class="s-range">13:39 – 14:38</span><span class="s-dur">59M</span><span class="s-note">Christmas lunch</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-25" data-s="1101" data-e="1148">
+            <button type="button" class="stretch-btn" aria-label="FRI 25 DEC, 18:21 to 19:08. Opens in Timeline.">
+              <span class="s-date">FRI 25 DEC</span><span class="s-range">18:21 – 19:08</span><span class="s-dur">47M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-26" data-s="573" data-e="604">
+            <button type="button" class="stretch-btn" aria-label="SAT 26 DEC, 09:33 to 10:04. Opens in Timeline.">
+              <span class="s-date">SAT 26 DEC</span><span class="s-range">09:33 – 10:04</span><span class="s-dur">31M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-26" data-s="782" data-e="827">
+            <button type="button" class="stretch-btn" aria-label="SAT 26 DEC, 13:02 to 13:47. Opens in Timeline.">
+              <span class="s-date">SAT 26 DEC</span><span class="s-range">13:02 – 13:47</span><span class="s-dur">45M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-26" data-s="1117" data-e="1158">
+            <button type="button" class="stretch-btn" aria-label="SAT 26 DEC, 18:37 to 19:18. Opens in Timeline.">
+              <span class="s-date">SAT 26 DEC</span><span class="s-range">18:37 – 19:18</span><span class="s-dur">41M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-27" data-s="562" data-e="597">
+            <button type="button" class="stretch-btn" aria-label="SUN 27 DEC, 09:22 to 09:57. Opens in Timeline.">
+              <span class="s-date">SUN 27 DEC</span><span class="s-range">09:22 – 09:57</span><span class="s-dur">35M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-27" data-s="741" data-e="790">
+            <button type="button" class="stretch-btn" aria-label="SUN 27 DEC, 12:21 to 13:10. Opens in Timeline.">
+              <span class="s-date">SUN 27 DEC</span><span class="s-range">12:21 – 13:10</span><span class="s-dur">49M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-27" data-s="1013" data-e="1067">
+            <button type="button" class="stretch-btn" aria-label="SUN 27 DEC, 16:53 to 17:47. Opens in Timeline.">
+              <span class="s-date">SUN 27 DEC</span><span class="s-range">16:53 – 17:47</span><span class="s-dur">54M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-28" data-s="516" data-e="546">
+            <button type="button" class="stretch-btn" aria-label="MON 28 DEC, 08:36 to 09:06. Opens in Timeline.">
+              <span class="s-date">MON 28 DEC</span><span class="s-range">08:36 – 09:06</span><span class="s-dur">30M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-28" data-s="780" data-e="812">
+            <button type="button" class="stretch-btn" aria-label="MON 28 DEC, 13:00 to 13:32, Office canteen. Opens in Timeline.">
+              <span class="s-date">MON 28 DEC</span><span class="s-range">13:00 – 13:32</span><span class="s-dur">32M</span><span class="s-note">Office canteen</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-28" data-s="1153" data-e="1194">
+            <button type="button" class="stretch-btn" aria-label="MON 28 DEC, 19:13 to 19:54. Opens in Timeline.">
+              <span class="s-date">MON 28 DEC</span><span class="s-range">19:13 – 19:54</span><span class="s-dur">41M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-29" data-s="454" data-e="475">
+            <button type="button" class="stretch-btn" aria-label="TUE 29 DEC, 07:34 to 07:55. Opens in Timeline.">
+              <span class="s-date">TUE 29 DEC</span><span class="s-range">07:34 – 07:55</span><span class="s-dur">21M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-29" data-s="780" data-e="815">
+            <button type="button" class="stretch-btn" aria-label="TUE 29 DEC, 13:00 to 13:35, Office canteen. Opens in Timeline.">
+              <span class="s-date">TUE 29 DEC</span><span class="s-range">13:00 – 13:35</span><span class="s-dur">35M</span><span class="s-note">Office canteen</span>
+            </button>
+          </li>
+          <li class="more" hidden><button type="button" class="more-btn">Show 30 more</button></li>
+        </ol>
+      </div>
+      </div>
+    </div>
+    <div class="cat" data-cat="screen" style="--c:#8C9BAB">
+      <div class="cat-row">
+        <label class="check"><input type="checkbox" checked aria-label="Include Screen time in the chart"><span class="box"><svg class="tick" viewBox="0 0 18 18" aria-hidden="true"><path d="M3.8 9.3 7.3 12.8 14.3 5.6"/></svg></span></label>
+        <button type="button" class="cat-open" aria-expanded="false">
+          <span class="c-text"><span class="c-name">Screen time</span><span class="c-sub">19 stretches · 2 kinds</span></span>
+          <span class="c-time">13H19</span><span class="c-pct">14</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+      </div>
+      <div class="cat-body" hidden>
+      <div class="grp" data-grp="YouTube" style="--g:#9EAEBE">
+        <button type="button" class="grp-row" aria-expanded="false">
+          <span class="dot" aria-hidden="true"></span><span class="g-name">YouTube</span><span class="g-time">10H09</span><span class="g-count">11</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <ol class="ledger" hidden>
+          <li class="stretch first" data-date="2026-12-20" data-s="1174" data-e="1270">
+            <button type="button" class="stretch-btn" aria-label="SUN 20 DEC, 19:34 to 21:10. Opens in Timeline.">
+              <span class="s-date">SUN 20 DEC</span><span class="s-range">19:34 – 21:10</span><span class="s-dur">1H36</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-21" data-s="933" data-e="957">
+            <button type="button" class="stretch-btn" aria-label="MON 21 DEC, 15:33 to 15:57. Opens in Timeline.">
+              <span class="s-date">MON 21 DEC</span><span class="s-range">15:33 – 15:57</span><span class="s-dur">24M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-21" data-s="1251" data-e="1329">
+            <button type="button" class="stretch-btn" aria-label="MON 21 DEC, 20:51 to 22:09. Opens in Timeline.">
+              <span class="s-date">MON 21 DEC</span><span class="s-range">20:51 – 22:09</span><span class="s-dur">1H18</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-22" data-s="940" data-e="965">
+            <button type="button" class="stretch-btn" aria-label="TUE 22 DEC, 15:40 to 16:05. Opens in Timeline.">
+              <span class="s-date">TUE 22 DEC</span><span class="s-range">15:40 – 16:05</span><span class="s-dur">25M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-22" data-s="1259" data-e="1315">
+            <button type="button" class="stretch-btn" aria-label="TUE 22 DEC, 20:59 to 21:55. Opens in Timeline.">
+              <span class="s-date">TUE 22 DEC</span><span class="s-range">20:59 – 21:55</span><span class="s-dur">56M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-23" data-s="915" data-e="935">
+            <button type="button" class="stretch-btn" aria-label="WED 23 DEC, 15:15 to 15:35. Opens in Timeline.">
+              <span class="s-date">WED 23 DEC</span><span class="s-range">15:15 – 15:35</span><span class="s-dur">20M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-23" data-s="1265" data-e="1347">
+            <button type="button" class="stretch-btn" aria-label="WED 23 DEC, 21:05 to 22:27. Opens in Timeline.">
+              <span class="s-date">WED 23 DEC</span><span class="s-range">21:05 – 22:27</span><span class="s-dur">1H22</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-24" data-s="920" data-e="938">
+            <button type="button" class="stretch-btn" aria-label="THU 24 DEC, 15:20 to 15:38. Opens in Timeline.">
+              <span class="s-date">THU 24 DEC</span><span class="s-range">15:20 – 15:38</span><span class="s-dur">18M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-24" data-s="1261" data-e="1308">
+            <button type="button" class="stretch-btn" aria-label="THU 24 DEC, 21:01 to 21:48. Opens in Timeline.">
+              <span class="s-date">THU 24 DEC</span><span class="s-range">21:01 – 21:48</span><span class="s-dur">47M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-25" data-s="1148" data-e="1222">
+            <button type="button" class="stretch-btn" aria-label="FRI 25 DEC, 19:08 to 20:22. Opens in Timeline.">
+              <span class="s-date">FRI 25 DEC</span><span class="s-range">19:08 – 20:22</span><span class="s-dur">1H14</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-26" data-s="1158" data-e="1247">
+            <button type="button" class="stretch-btn" aria-label="SAT 26 DEC, 19:18 to 20:47. Opens in Timeline.">
+              <span class="s-date">SAT 26 DEC</span><span class="s-range">19:18 – 20:47</span><span class="s-dur">1H29</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-27" data-s="1081" data-e="1159">
+            <button type="button" class="stretch-btn" aria-label="SUN 27 DEC, 18:01 to 19:19. Opens in Timeline.">
+              <span class="s-date">SUN 27 DEC</span><span class="s-range">18:01 – 19:19</span><span class="s-dur">1H18</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-28" data-s="930" data-e="945">
+            <button type="button" class="stretch-btn" aria-label="MON 28 DEC, 15:30 to 15:45. Opens in Timeline.">
+              <span class="s-date">MON 28 DEC</span><span class="s-range">15:30 – 15:45</span><span class="s-dur">15M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-28" data-s="1275" data-e="1351">
+            <button type="button" class="stretch-btn" aria-label="MON 28 DEC, 21:15 to 22:31. Opens in Timeline.">
+              <span class="s-date">MON 28 DEC</span><span class="s-range">21:15 – 22:31</span><span class="s-dur">1H16</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-29" data-s="921" data-e="938">
+            <button type="button" class="stretch-btn" aria-label="TUE 29 DEC, 15:21 to 15:38. Opens in Timeline.">
+              <span class="s-date">TUE 29 DEC</span><span class="s-range">15:21 – 15:38</span><span class="s-dur">17M</span>
+            </button>
+          </li>
+          <li class="more" hidden><button type="button" class="more-btn">Show 30 more</button></li>
+        </ol>
+      </div>
+      <div class="grp" data-grp="Instagram" style="--g:#7A8998">
+        <button type="button" class="grp-row" aria-expanded="false">
+          <span class="dot" aria-hidden="true"></span><span class="g-name">Instagram</span><span class="g-time">2H07</span><span class="g-count">4</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <ol class="ledger" hidden>
+          <li class="stretch first" data-date="2026-12-20" data-s="553" data-e="580">
+            <button type="button" class="stretch-btn" aria-label="SUN 20 DEC, 09:13 to 09:40. Opens in Timeline.">
+              <span class="s-date">SUN 20 DEC</span><span class="s-range">09:13 – 09:40</span><span class="s-dur">27M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-21" data-s="439" data-e="463">
+            <button type="button" class="stretch-btn" aria-label="MON 21 DEC, 07:19 to 07:43. Opens in Timeline.">
+              <span class="s-date">MON 21 DEC</span><span class="s-range">07:19 – 07:43</span><span class="s-dur">24M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-25" data-s="530" data-e="568">
+            <button type="button" class="stretch-btn" aria-label="FRI 25 DEC, 08:50 to 09:28. Opens in Timeline.">
+              <span class="s-date">FRI 25 DEC</span><span class="s-range">08:50 – 09:28</span><span class="s-dur">38M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-26" data-s="535" data-e="573">
+            <button type="button" class="stretch-btn" aria-label="SAT 26 DEC, 08:55 to 09:33. Opens in Timeline.">
+              <span class="s-date">SAT 26 DEC</span><span class="s-range">08:55 – 09:33</span><span class="s-dur">38M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-27" data-s="539" data-e="562">
+            <button type="button" class="stretch-btn" aria-label="SUN 27 DEC, 08:59 to 09:22. Opens in Timeline.">
+              <span class="s-date">SUN 27 DEC</span><span class="s-range">08:59 – 09:22</span><span class="s-dur">23M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-29" data-s="432" data-e="454">
+            <button type="button" class="stretch-btn" aria-label="TUE 29 DEC, 07:12 to 07:34. Opens in Timeline.">
+              <span class="s-date">TUE 29 DEC</span><span class="s-range">07:12 – 07:34</span><span class="s-dur">22M</span>
+            </button>
+          </li>
+          <li class="more" hidden><button type="button" class="more-btn">Show 30 more</button></li>
+        </ol>
+      </div>
+      <div class="grp unspecified" data-grp="_none" style="--g:#8C9BAB">
+        <button type="button" class="grp-row" aria-expanded="false">
+          <span class="dot" aria-hidden="true"></span><span class="g-name">Unspecified</span><span class="g-time">1H03</span><span class="g-count">4</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <ol class="ledger" hidden>
+          <li class="stretch first" data-date="2026-12-21" data-s="1329" data-e="1349">
+            <button type="button" class="stretch-btn" aria-label="MON 21 DEC, 22:09 to 22:29, Phone. Opens in Timeline.">
+              <span class="s-date">MON 21 DEC</span><span class="s-range">22:09 – 22:29</span><span class="s-dur">20M</span><span class="s-note">Phone</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-22" data-s="1315" data-e="1327">
+            <button type="button" class="stretch-btn" aria-label="TUE 22 DEC, 21:55 to 22:07, Phone. Opens in Timeline.">
+              <span class="s-date">TUE 22 DEC</span><span class="s-range">21:55 – 22:07</span><span class="s-dur">12M</span><span class="s-note">Phone</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-23" data-s="1347" data-e="1360">
+            <button type="button" class="stretch-btn" aria-label="WED 23 DEC, 22:27 to 22:40, Phone. Opens in Timeline.">
+              <span class="s-date">WED 23 DEC</span><span class="s-range">22:27 – 22:40</span><span class="s-dur">13M</span><span class="s-note">Phone</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-24" data-s="1308" data-e="1326">
+            <button type="button" class="stretch-btn" aria-label="THU 24 DEC, 21:48 to 22:06, Phone. Opens in Timeline.">
+              <span class="s-date">THU 24 DEC</span><span class="s-range">21:48 – 22:06</span><span class="s-dur">18M</span><span class="s-note">Phone</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-28" data-s="1351" data-e="1361">
+            <button type="button" class="stretch-btn" aria-label="MON 28 DEC, 22:31 to 22:41, Phone. Opens in Timeline.">
+              <span class="s-date">MON 28 DEC</span><span class="s-range">22:31 – 22:41</span><span class="s-dur">10M</span><span class="s-note">Phone</span>
+            </button>
+          </li>
+          <li class="more" hidden><button type="button" class="more-btn">Show 30 more</button></li>
+        </ol>
+      </div>
+      </div>
+    </div>
+    <div class="cat" data-cat="social" style="--c:#FF8A3D">
+      <div class="cat-row">
+        <label class="check"><input type="checkbox" checked aria-label="Include Social in the chart"><span class="box"><svg class="tick" viewBox="0 0 18 18" aria-hidden="true"><path d="M3.8 9.3 7.3 12.8 14.3 5.6"/></svg></span></label>
+        <button type="button" class="cat-open" aria-expanded="false">
+          <span class="c-text"><span class="c-name">Social</span><span class="c-sub">4 stretches · 2 kinds</span></span>
+          <span class="c-time">11H44</span><span class="c-pct">12</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+      </div>
+      <div class="cat-body" hidden>
+      <div class="grp" data-grp="Going out" style="--g:#FEAA79">
+        <button type="button" class="grp-row" aria-expanded="false">
+          <span class="dot" aria-hidden="true"></span><span class="g-name">Going out</span><span class="g-time">6H05</span><span class="g-count">2</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <ol class="ledger" hidden>
+          <li class="stretch first" data-date="2026-12-20" data-s="926" data-e="1121">
+            <button type="button" class="stretch-btn" aria-label="SUN 20 DEC, 15:26 to 18:41, Out · place. Opens in Timeline.">
+              <span class="s-date">SUN 20 DEC</span><span class="s-range">15:26 – 18:41</span><span class="s-dur">3H15</span><span class="s-note">Out · place</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-26" data-s="947" data-e="1117">
+            <button type="button" class="stretch-btn" aria-label="SAT 26 DEC, 15:47 to 18:37, Out · place. Opens in Timeline.">
+              <span class="s-date">SAT 26 DEC</span><span class="s-range">15:47 – 18:37</span><span class="s-dur">2H50</span><span class="s-note">Out · place</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-27" data-s="862" data-e="1013">
+            <button type="button" class="stretch-btn" aria-label="SUN 27 DEC, 14:22 to 16:53, Out · place. Opens in Timeline.">
+              <span class="s-date">SUN 27 DEC</span><span class="s-range">14:22 – 16:53</span><span class="s-dur">2H31</span><span class="s-note">Out · place</span>
+            </button>
+          </li>
+          <li class="more" hidden><button type="button" class="more-btn">Show 30 more</button></li>
+        </ol>
+      </div>
+      <div class="grp" data-grp="Family" style="--g:#FEC6A7">
+        <button type="button" class="grp-row" aria-expanded="false">
+          <span class="dot" aria-hidden="true"></span><span class="g-name">Family</span><span class="g-time">5H39</span><span class="g-count">2</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <ol class="ledger" hidden>
+          <li class="stretch first" data-date="2026-12-25" data-s="629" data-e="819">
+            <button type="button" class="stretch-btn" aria-label="FRI 25 DEC, 10:29 to 13:39, Mum and Dad. Opens in Timeline.">
+              <span class="s-date">FRI 25 DEC</span><span class="s-range">10:29 – 13:39</span><span class="s-dur">3H10</span><span class="s-note">Mum and Dad</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-25" data-s="878" data-e="1027">
+            <button type="button" class="stretch-btn" aria-label="FRI 25 DEC, 14:38 to 17:07, Mum and Dad. Opens in Timeline.">
+              <span class="s-date">FRI 25 DEC</span><span class="s-range">14:38 – 17:07</span><span class="s-dur">2H29</span><span class="s-note">Mum and Dad</span>
+            </button>
+          </li>
+          <li class="more" hidden><button type="button" class="more-btn">Show 30 more</button></li>
+        </ol>
+      </div>
+      </div>
+    </div>
+    <div class="cat" data-cat="relax" style="--c:#A3E048">
+      <div class="cat-row">
+        <label class="check"><input type="checkbox" checked aria-label="Include Relaxing in the chart"><span class="box"><svg class="tick" viewBox="0 0 18 18" aria-hidden="true"><path d="M3.8 9.3 7.3 12.8 14.3 5.6"/></svg></span></label>
+        <button type="button" class="cat-open" aria-expanded="false">
+          <span class="c-text"><span class="c-name">Relaxing</span><span class="c-sub">6 stretches</span></span>
+          <span class="c-time">6H53</span><span class="c-pct">7</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+      </div>
+      <div class="cat-body" hidden>
+      <div class="grp unspecified" data-grp="_none" style="--g:#A3E048">
+        <button type="button" class="grp-row" aria-expanded="false">
+          <span class="dot" aria-hidden="true"></span><span class="g-name">Unspecified</span><span class="g-time">6H53</span><span class="g-count">6</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <ol class="ledger" hidden>
+          <li class="stretch first" data-date="2026-12-20" data-s="836" data-e="926">
+            <button type="button" class="stretch-btn" aria-label="SUN 20 DEC, 13:56 to 15:26. Opens in Timeline.">
+              <span class="s-date">SUN 20 DEC</span><span class="s-range">13:56 – 15:26</span><span class="s-dur">1H30</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-21" data-s="1207" data-e="1251">
+            <button type="button" class="stretch-btn" aria-label="MON 21 DEC, 20:07 to 20:51. Opens in Timeline.">
+              <span class="s-date">MON 21 DEC</span><span class="s-range">20:07 – 20:51</span><span class="s-dur">44M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-23" data-s="1193" data-e="1255">
+            <button type="button" class="stretch-btn" aria-label="WED 23 DEC, 19:53 to 20:55. Opens in Timeline.">
+              <span class="s-date">WED 23 DEC</span><span class="s-range">19:53 – 20:55</span><span class="s-dur">1H02</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-24" data-s="1181" data-e="1237">
+            <button type="button" class="stretch-btn" aria-label="THU 24 DEC, 19:41 to 20:37. Opens in Timeline.">
+              <span class="s-date">THU 24 DEC</span><span class="s-range">19:41 – 20:37</span><span class="s-dur">56M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-25" data-s="1027" data-e="1101">
+            <button type="button" class="stretch-btn" aria-label="FRI 25 DEC, 17:07 to 18:21. Opens in Timeline.">
+              <span class="s-date">FRI 25 DEC</span><span class="s-range">17:07 – 18:21</span><span class="s-dur">1H14</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-26" data-s="860" data-e="947">
+            <button type="button" class="stretch-btn" aria-label="SAT 26 DEC, 14:20 to 15:47. Opens in Timeline.">
+              <span class="s-date">SAT 26 DEC</span><span class="s-range">14:20 – 15:47</span><span class="s-dur">1H27</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-27" data-s="790" data-e="862">
+            <button type="button" class="stretch-btn" aria-label="SUN 27 DEC, 13:10 to 14:22. Opens in Timeline.">
+              <span class="s-date">SUN 27 DEC</span><span class="s-range">13:10 – 14:22</span><span class="s-dur">1H12</span>
+            </button>
+          </li>
+          <li class="more" hidden><button type="button" class="more-btn">Show 30 more</button></li>
+        </ol>
+      </div>
+      </div>
+    </div>
+    <div class="cat" data-cat="health" style="--c:#3DD68C">
+      <div class="cat-row">
+        <label class="check"><input type="checkbox" checked aria-label="Include Health in the chart"><span class="box"><svg class="tick" viewBox="0 0 18 18" aria-hidden="true"><path d="M3.8 9.3 7.3 12.8 14.3 5.6"/></svg></span></label>
+        <button type="button" class="cat-open" aria-expanded="false">
+          <span class="c-text"><span class="c-name">Health</span><span class="c-sub">5 stretches · 2 kinds</span></span>
+          <span class="c-time">4H04</span><span class="c-pct">4</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+      </div>
+      <div class="cat-body" hidden>
+      <div class="grp" data-grp="Gym" style="--g:#57EA9F">
+        <button type="button" class="grp-row" aria-expanded="false">
+          <span class="dot" aria-hidden="true"></span><span class="g-name">Gym</span><span class="g-time">2H00</span><span class="g-count">2</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <ol class="ledger" hidden>
+          <li class="stretch first" data-date="2026-12-21" data-s="463" data-e="523">
+            <button type="button" class="stretch-btn" aria-label="MON 21 DEC, 07:43 to 08:43, Anytime Fitness · place. Opens in Timeline.">
+              <span class="s-date">MON 21 DEC</span><span class="s-range">07:43 – 08:43</span><span class="s-dur">1H00</span><span class="s-note">Anytime Fitness · place</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-23" data-s="448" data-e="508">
+            <button type="button" class="stretch-btn" aria-label="WED 23 DEC, 07:28 to 08:28, Anytime Fitness · place. Opens in Timeline.">
+              <span class="s-date">WED 23 DEC</span><span class="s-range">07:28 – 08:28</span><span class="s-dur">1H00</span><span class="s-note">Anytime Fitness · place</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-28" data-s="451" data-e="516">
+            <button type="button" class="stretch-btn" aria-label="MON 28 DEC, 07:31 to 08:36, Anytime Fitness · place. Opens in Timeline.">
+              <span class="s-date">MON 28 DEC</span><span class="s-range">07:31 – 08:36</span><span class="s-dur">1H05</span><span class="s-note">Anytime Fitness · place</span>
+            </button>
+          </li>
+          <li class="more" hidden><button type="button" class="more-btn">Show 30 more</button></li>
+        </ol>
+      </div>
+      <div class="grp" data-grp="Walk" style="--g:#1AC27A">
+        <button type="button" class="grp-row" aria-expanded="false">
+          <span class="dot" aria-hidden="true"></span><span class="g-name">Walk</span><span class="g-time">2H04</span><span class="g-count">3</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <ol class="ledger" hidden>
+          <li class="stretch first" data-date="2026-12-21" data-s="1131" data-e="1175">
+            <button type="button" class="stretch-btn" aria-label="MON 21 DEC, 18:51 to 19:35. Opens in Timeline.">
+              <span class="s-date">MON 21 DEC</span><span class="s-range">18:51 – 19:35</span><span class="s-dur">44M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-22" data-s="1133" data-e="1175">
+            <button type="button" class="stretch-btn" aria-label="TUE 22 DEC, 18:53 to 19:35. Opens in Timeline.">
+              <span class="s-date">TUE 22 DEC</span><span class="s-range">18:53 – 19:35</span><span class="s-dur">42M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-23" data-s="1110" data-e="1148">
+            <button type="button" class="stretch-btn" aria-label="WED 23 DEC, 18:30 to 19:08. Opens in Timeline.">
+              <span class="s-date">WED 23 DEC</span><span class="s-range">18:30 – 19:08</span><span class="s-dur">38M</span>
+            </button>
+          </li>
+          <li class="more" hidden><button type="button" class="more-btn">Show 30 more</button></li>
+        </ol>
+      </div>
+      </div>
+    </div>
+    <div class="cat" data-cat="hobby" style="--c:#FF6FA8">
+      <div class="cat-row">
+        <label class="check"><input type="checkbox" checked aria-label="Include Hobbies in the chart"><span class="box"><svg class="tick" viewBox="0 0 18 18" aria-hidden="true"><path d="M3.8 9.3 7.3 12.8 14.3 5.6"/></svg></span></label>
+        <button type="button" class="cat-open" aria-expanded="false">
+          <span class="c-text"><span class="c-name">Hobbies</span><span class="c-sub">2 stretches</span></span>
+          <span class="c-time">3H38</span><span class="c-pct">4</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+      </div>
+      <div class="cat-body" hidden>
+      <div class="grp unspecified" data-grp="_none" style="--g:#FF6FA8">
+        <button type="button" class="grp-row" aria-expanded="false">
+          <span class="dot" aria-hidden="true"></span><span class="g-name">Unspecified</span><span class="g-time">3H38</span><span class="g-count">2</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <ol class="ledger" hidden>
+          <li class="stretch first" data-date="2026-12-20" data-s="690" data-e="793">
+            <button type="button" class="stretch-btn" aria-label="SUN 20 DEC, 11:30 to 13:13, Guitar. Opens in Timeline.">
+              <span class="s-date">SUN 20 DEC</span><span class="s-range">11:30 – 13:13</span><span class="s-dur">1H43</span><span class="s-note">Guitar</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-26" data-s="667" data-e="782">
+            <button type="button" class="stretch-btn" aria-label="SAT 26 DEC, 11:07 to 13:02, Guitar. Opens in Timeline.">
+              <span class="s-date">SAT 26 DEC</span><span class="s-range">11:07 – 13:02</span><span class="s-dur">1H55</span><span class="s-note">Guitar</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-27" data-s="656" data-e="741">
+            <button type="button" class="stretch-btn" aria-label="SUN 27 DEC, 10:56 to 12:21, Guitar. Opens in Timeline.">
+              <span class="s-date">SUN 27 DEC</span><span class="s-range">10:56 – 12:21</span><span class="s-dur">1H25</span><span class="s-note">Guitar</span>
+            </button>
+          </li>
+          <li class="more" hidden><button type="button" class="more-btn">Show 30 more</button></li>
+        </ol>
+      </div>
+      </div>
+    </div>
+    <div class="cat" data-cat="errands" style="--c:#AF8B5E">
+      <div class="cat-row">
+        <label class="check"><input type="checkbox" checked aria-label="Include Errands in the chart"><span class="box"><svg class="tick" viewBox="0 0 18 18" aria-hidden="true"><path d="M3.8 9.3 7.3 12.8 14.3 5.6"/></svg></span></label>
+        <button type="button" class="cat-open" aria-expanded="false">
+          <span class="c-text"><span class="c-name">Errands</span><span class="c-sub">4 stretches · 3 kinds</span></span>
+          <span class="c-time">2H49</span><span class="c-pct">3</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+      </div>
+      <div class="cat-body" hidden>
+      <div class="grp" data-grp="Groceries" style="--g:#9C794C">
+        <button type="button" class="grp-row" aria-expanded="false">
+          <span class="dot" aria-hidden="true"></span><span class="g-name">Groceries</span><span class="g-time">27M</span><span class="g-count">1</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <ol class="ledger" hidden>
+          <li class="stretch first" data-date="2026-12-24" data-s="1121" data-e="1148">
+            <button type="button" class="stretch-btn" aria-label="THU 24 DEC, 18:41 to 19:08, Nature&#x27;s Basket · place. Opens in Timeline.">
+              <span class="s-date">THU 24 DEC</span><span class="s-range">18:41 – 19:08</span><span class="s-dur">27M</span><span class="s-note">Nature&#x27;s Basket · place</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-28" data-s="1125" data-e="1153">
+            <button type="button" class="stretch-btn" aria-label="MON 28 DEC, 18:45 to 19:13, Nature&#x27;s Basket · place. Opens in Timeline.">
+              <span class="s-date">MON 28 DEC</span><span class="s-range">18:45 – 19:13</span><span class="s-dur">28M</span><span class="s-note">Nature&#x27;s Basket · place</span>
+            </button>
+          </li>
+          <li class="more" hidden><button type="button" class="more-btn">Show 30 more</button></li>
+        </ol>
+      </div>
+      <div class="grp" data-grp="Shopping" style="--g:#D6B082">
+        <button type="button" class="grp-row" aria-expanded="false">
+          <span class="dot" aria-hidden="true"></span><span class="g-name">Shopping</span><span class="g-time">33M</span><span class="g-count">1</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <ol class="ledger" hidden>
+          <li class="stretch first" data-date="2026-12-26" data-s="827" data-e="860">
+            <button type="button" class="stretch-btn" aria-label="SAT 26 DEC, 13:47 to 14:20, Ambience Mall · place. Opens in Timeline.">
+              <span class="s-date">SAT 26 DEC</span><span class="s-range">13:47 – 14:20</span><span class="s-dur">33M</span><span class="s-note">Ambience Mall · place</span>
+            </button>
+          </li>
+          <li class="more" hidden><button type="button" class="more-btn">Show 30 more</button></li>
+        </ol>
+      </div>
+      <div class="grp" data-grp="Chores" style="--g:#8A673B">
+        <button type="button" class="grp-row" aria-expanded="false">
+          <span class="dot" aria-hidden="true"></span><span class="g-name">Chores</span><span class="g-time">1H49</span><span class="g-count">2</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <ol class="ledger" hidden>
+          <li class="stretch first" data-date="2026-12-20" data-s="644" data-e="690">
+            <button type="button" class="stretch-btn" aria-label="SUN 20 DEC, 10:44 to 11:30. Opens in Timeline.">
+              <span class="s-date">SUN 20 DEC</span><span class="s-range">10:44 – 11:30</span><span class="s-dur">46M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-26" data-s="604" data-e="667">
+            <button type="button" class="stretch-btn" aria-label="SAT 26 DEC, 10:04 to 11:07. Opens in Timeline.">
+              <span class="s-date">SAT 26 DEC</span><span class="s-range">10:04 – 11:07</span><span class="s-dur">1H03</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-27" data-s="610" data-e="656">
+            <button type="button" class="stretch-btn" aria-label="SUN 27 DEC, 10:10 to 10:56. Opens in Timeline.">
+              <span class="s-date">SUN 27 DEC</span><span class="s-range">10:10 – 10:56</span><span class="s-dur">46M</span>
+            </button>
+          </li>
+          <li class="more" hidden><button type="button" class="more-btn">Show 30 more</button></li>
+        </ol>
+      </div>
+      </div>
+    </div>
+    <div class="cat" data-cat="learning" style="--c:#55C6F4">
+      <div class="cat-row">
+        <label class="check"><input type="checkbox" checked aria-label="Include Learning in the chart"><span class="box"><svg class="tick" viewBox="0 0 18 18" aria-hidden="true"><path d="M3.8 9.3 7.3 12.8 14.3 5.6"/></svg></span></label>
+        <button type="button" class="cat-open" aria-expanded="false">
+          <span class="c-text"><span class="c-name">Learning</span><span class="c-sub">1 stretches</span></span>
+          <span class="c-time">48M</span><span class="c-pct">1</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+      </div>
+      <div class="cat-body" hidden>
+      <div class="grp unspecified" data-grp="_none" style="--g:#55C6F4">
+        <button type="button" class="grp-row" aria-expanded="false">
+          <span class="dot" aria-hidden="true"></span><span class="g-name">Unspecified</span><span class="g-time">48M</span><span class="g-count">1</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <ol class="ledger" hidden>
+          <li class="stretch first" data-date="2026-12-22" data-s="1211" data-e="1259">
+            <button type="button" class="stretch-btn" aria-label="TUE 22 DEC, 20:11 to 20:59, Kotlin coroutines. Opens in Timeline.">
+              <span class="s-date">TUE 22 DEC</span><span class="s-range">20:11 – 20:59</span><span class="s-dur">48M</span><span class="s-note">Kotlin coroutines</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-28" data-s="1194" data-e="1246">
+            <button type="button" class="stretch-btn" aria-label="MON 28 DEC, 19:54 to 20:46, Kotlin coroutines. Opens in Timeline.">
+              <span class="s-date">MON 28 DEC</span><span class="s-range">19:54 – 20:46</span><span class="s-dur">52M</span><span class="s-note">Kotlin coroutines</span>
+            </button>
+          </li>
+          <li class="more" hidden><button type="button" class="more-btn">Show 30 more</button></li>
+        </ol>
+      </div>
+      </div>
+    </div>
+    <div class="cat unknown" data-cat="unknown">
+      <div class="cat-row">
+        <label class="check"><input type="checkbox" checked aria-label="Include unknown time in the chart"><span class="box"><svg class="tick" viewBox="0 0 18 18" aria-hidden="true"><path d="M3.8 9.3 7.3 12.8 14.3 5.6"/></svg></span></label>
+        <button type="button" class="cat-open" aria-expanded="false">
+          <span class="c-text"><span class="c-name">Unknown</span><span class="c-sub">15 stretches</span></span>
+          <span class="c-time">4H10</span><span class="c-pct">4</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+      </div>
+      <div class="cat-body" hidden>
+      <div class="grp unspecified" data-grp="_none" style="--g:#4A4C53">
+        <button type="button" class="grp-row" aria-expanded="false"><span class="dot" aria-hidden="true"></span><span class="g-name">Unknown</span><span class="g-time"></span><span class="g-count"></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg></button>
+        <ol class="ledger" hidden>
+          <li class="stretch first" data-date="2026-12-20" data-s="621" data-e="644">
+            <button type="button" class="stretch-btn" aria-label="SUN 20 DEC, 10:21 to 10:44. Opens in Timeline.">
+              <span class="s-date">SUN 20 DEC</span><span class="s-range">10:21 – 10:44</span><span class="s-dur">23M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-20" data-s="1161" data-e="1174">
+            <button type="button" class="stretch-btn" aria-label="SUN 20 DEC, 19:21 to 19:34. Opens in Timeline.">
+              <span class="s-date">SUN 20 DEC</span><span class="s-range">19:21 – 19:34</span><span class="s-dur">13M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-20" data-s="1270" data-e="1282">
+            <button type="button" class="stretch-btn" aria-label="SUN 20 DEC, 21:10 to 21:22. Opens in Timeline.">
+              <span class="s-date">SUN 20 DEC</span><span class="s-range">21:10 – 21:22</span><span class="s-dur">12M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-21" data-s="1109" data-e="1131">
+            <button type="button" class="stretch-btn" aria-label="MON 21 DEC, 18:29 to 18:51. Opens in Timeline.">
+              <span class="s-date">MON 21 DEC</span><span class="s-range">18:29 – 18:51</span><span class="s-dur">22M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-22" data-s="423" data-e="443">
+            <button type="button" class="stretch-btn" aria-label="TUE 22 DEC, 07:03 to 07:23. Opens in Timeline.">
+              <span class="s-date">TUE 22 DEC</span><span class="s-range">07:03 – 07:23</span><span class="s-dur">20M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-22" data-s="1327" data-e="1343">
+            <button type="button" class="stretch-btn" aria-label="TUE 22 DEC, 22:07 to 22:23. Opens in Timeline.">
+              <span class="s-date">TUE 22 DEC</span><span class="s-range">22:07 – 22:23</span><span class="s-dur">16M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-23" data-s="438" data-e="448">
+            <button type="button" class="stretch-btn" aria-label="WED 23 DEC, 07:18 to 07:28. Opens in Timeline.">
+              <span class="s-date">WED 23 DEC</span><span class="s-range">07:18 – 07:28</span><span class="s-dur">10M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-23" data-s="1255" data-e="1265">
+            <button type="button" class="stretch-btn" aria-label="WED 23 DEC, 20:55 to 21:05. Opens in Timeline.">
+              <span class="s-date">WED 23 DEC</span><span class="s-range">20:55 – 21:05</span><span class="s-dur">10M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-23" data-s="1360" data-e="1371">
+            <button type="button" class="stretch-btn" aria-label="WED 23 DEC, 22:40 to 22:51. Opens in Timeline.">
+              <span class="s-date">WED 23 DEC</span><span class="s-range">22:40 – 22:51</span><span class="s-dur">11M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-24" data-s="439" data-e="450">
+            <button type="button" class="stretch-btn" aria-label="THU 24 DEC, 07:19 to 07:30. Opens in Timeline.">
+              <span class="s-date">THU 24 DEC</span><span class="s-range">07:19 – 07:30</span><span class="s-dur">11M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-24" data-s="1237" data-e="1261">
+            <button type="button" class="stretch-btn" aria-label="THU 24 DEC, 20:37 to 21:01. Opens in Timeline.">
+              <span class="s-date">THU 24 DEC</span><span class="s-range">20:37 – 21:01</span><span class="s-dur">24M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-24" data-s="1326" data-e="1340">
+            <button type="button" class="stretch-btn" aria-label="THU 24 DEC, 22:06 to 22:20. Opens in Timeline.">
+              <span class="s-date">THU 24 DEC</span><span class="s-range">22:06 – 22:20</span><span class="s-dur">14M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-25" data-s="611" data-e="629">
+            <button type="button" class="stretch-btn" aria-label="FRI 25 DEC, 10:11 to 10:29. Opens in Timeline.">
+              <span class="s-date">FRI 25 DEC</span><span class="s-range">10:11 – 10:29</span><span class="s-dur">18M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-25" data-s="1222" data-e="1243">
+            <button type="button" class="stretch-btn" aria-label="FRI 25 DEC, 20:22 to 20:43. Opens in Timeline.">
+              <span class="s-date">FRI 25 DEC</span><span class="s-range">20:22 – 20:43</span><span class="s-dur">21M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-26" data-s="1247" data-e="1272">
+            <button type="button" class="stretch-btn" aria-label="SAT 26 DEC, 20:47 to 21:12. Opens in Timeline.">
+              <span class="s-date">SAT 26 DEC</span><span class="s-range">20:47 – 21:12</span><span class="s-dur">25M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-27" data-s="597" data-e="610">
+            <button type="button" class="stretch-btn" aria-label="SUN 27 DEC, 09:57 to 10:10. Opens in Timeline.">
+              <span class="s-date">SUN 27 DEC</span><span class="s-range">09:57 – 10:10</span><span class="s-dur">13M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-27" data-s="1067" data-e="1081">
+            <button type="button" class="stretch-btn" aria-label="SUN 27 DEC, 17:47 to 18:01. Opens in Timeline.">
+              <span class="s-date">SUN 27 DEC</span><span class="s-range">17:47 – 18:01</span><span class="s-dur">14M</span>
+            </button>
+          </li>
+          <li class="stretch first" data-date="2026-12-28" data-s="441" data-e="451">
+            <button type="button" class="stretch-btn" aria-label="MON 28 DEC, 07:21 to 07:31. Opens in Timeline.">
+              <span class="s-date">MON 28 DEC</span><span class="s-range">07:21 – 07:31</span><span class="s-dur">10M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-28" data-s="1246" data-e="1275">
+            <button type="button" class="stretch-btn" aria-label="MON 28 DEC, 20:46 to 21:15. Opens in Timeline.">
+              <span class="s-date">MON 28 DEC</span><span class="s-range">20:46 – 21:15</span><span class="s-dur">29M</span>
+            </button>
+          </li>
+          <li class="stretch" data-date="2026-12-28" data-s="1361" data-e="1379">
+            <button type="button" class="stretch-btn" aria-label="MON 28 DEC, 22:41 to 22:59. Opens in Timeline.">
+              <span class="s-date">MON 28 DEC</span><span class="s-range">22:41 – 22:59</span><span class="s-dur">18M</span>
+            </button>
+          </li>
+          <li class="more" hidden><button type="button" class="more-btn">Show 30 more</button></li>
+        </ol>
+      </div>
+      </div>
+    </div>
+      </section>
+    </div>
+  </div>
+
+  <nav class="navbar" aria-label="Main">
+    <a class="nav-item"><span class="nav-ind"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11H7v2h2v-2zm4 0h-2v2h2v-2zm4 0h-2v2h2v-2zm2-7h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V9h14v11z"/></svg></span>Timeline</a>
+    <a class="nav-item" aria-current="page"><span class="nav-ind"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 7.52 5.26l-2.82 1.03A5 5 0 1 1 12 7z"/></svg></span>Glance</a>
+    <a class="nav-item"><span class="nav-ind"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/></svg></span>Unaccounted</a>
+    <a class="nav-item"><span class="nav-ind"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg></span>Places</a>
+    <a class="nav-item"><span class="nav-ind"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></svg></span>Settings</a>
+  </nav>
+  <span class="gesture" aria-hidden="true"></span>
+
+  <div class="toast" role="status"></div>
+  <div class="scrim" hidden></div>
+  <section class="sheet" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="sheet-title">
+    <div class="handle" aria-hidden="true"></div>
+    <h3 class="sheet-title" id="sheet-title" tabindex="-1">Choose days</h3>
+    <span class="draft"></span>
+    <div class="sheet-body"></div>
+    <p class="hint"></p>
+    <div class="actions"><button type="button" class="btn-text">Cancel</button><button type="button" class="btn-fill">Show</button></div>
+  </section>
+</main>
+<p class="caption">Prototype · synthetic data for 20–29 Dec 2026, “now” is Tue 29 Dec 17:01</p>
+<script>
+(() => {
+  const TODAY = "2026-12-29", COVER = "2026-12-20", PAGE = 30, FIRST_MONTH = "2026-10";
+  const MON = ["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"];
+  const MONTH_NAMES = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+  const WD = ["SUN","MON","TUE","WED","THU","FRI","SAT"];
+  const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+  // dates as ISO strings; arithmetic in UTC
+  const D = iso => new Date(iso + "T00:00:00Z");
+  const iso = d => d.toISOString().slice(0, 10);
+  const add = (s, n) => { const d = D(s); d.setUTCDate(d.getUTCDate() + n); return iso(d); };
+  const addMonths = (s, n) => { const d = D(s); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + n); return iso(d); };
+  const span = (a, b) => Math.round((D(b) - D(a)) / 864e5) + 1;
+  const weekStart = s => add(s, -D(s).getUTCDay());
+  const monthEnd = s => { const d = D(s); d.setUTCMonth(d.getUTCMonth() + 1, 0); return iso(d); };
+  const min = (a, b) => a < b ? a : b, max = (a, b) => a > b ? a : b;
+  const short = s => { const d = D(s); return `${MON[d.getUTCMonth()]} ${d.getUTCDate()}`; };
+  // Durations: mono figures, quiet lowercase units: 13h 05m, 45m, 0m (minutes in whole minutes)
+  const u = s => `<span class="u">${s}</span>`;
+  const hm = m => { const h = Math.floor(m / 60), mm = m % 60; return h ? `${h}${u("h")} ${String(mm).padStart(2, "0")}${u("m")}` : `${m}${u("m")}`; };
+
+  function periodOf(scale, anchor) {
+    switch (scale) {
+      case "day": return [anchor, anchor];
+      case "week": { const s = weekStart(anchor); return [s, add(s, 6)]; }
+      case "month": { const s = anchor.slice(0, 8) + "01"; return [s, monthEnd(s)]; }
+      case "year": return [anchor.slice(0, 4) + "-01-01", anchor.slice(0, 4) + "-12-31"];
+    }
+  }
+  function weekNo(s) {
+    // Sunday-first weeks; week 1 holds 1 January of the following week-based year
+    const y = D(add(s, 6)).getUTCFullYear();
+    const w1 = weekStart(`${y}-01-01`);
+    return Math.round((D(s) - D(w1)) / 6048e5) + 1;
+  }
+
+  const state = { scale: "week", start: "2026-12-20", end: "2026-12-26", anchor: "2026-12-26", excluded: new Set(), open: new Set(), focus: null, pages: new Map(), metric: "total" };
+
+  // a typical day over full days, zeros included (glance-data.md §2.8); values in minutes
+  function perDay(daily) {
+    const n = daily.length;
+    if (!n) return null;
+    const sorted = [...daily].sort((a, b) => a - b);
+    const sum = sorted.reduce((a, b) => a + b, 0);
+    const median = n % 2 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2;
+    return { mean: sum / n, median, daysWith: sorted.filter(v => v > 0).length };
+  }
+  const pdFmt = m => m > 0 && m < 1 ? `&lt;1${u("m")}` : hm(Math.round(m));
+
+  // ---- data read from the markup
+  const cats = $$(".cat").map(el => ({
+    el, id: el.dataset.cat, unknown: el.classList.contains("unknown"),
+    color: getComputedStyle(el).getPropertyValue("--c").trim() || "#4A4C53",
+    name: $(".c-name", el).textContent,
+    groups: $$(".grp", el).map(g => ({
+      el: g, id: g.dataset.grp, color: getComputedStyle(g).getPropertyValue("--g").trim(),
+      rows: $$(".stretch", g).map(r => ({ el: r, date: r.dataset.date, s: +r.dataset.s, e: +r.dataset.e })),
+    })),
+  }));
+  const byDate = new Map();
+  for (const c of cats) for (const g of c.groups) for (const r of g.rows) {
+    if (!byDate.has(r.date)) byDate.set(r.date, []);
+    byDate.get(r.date).push({ s: r.s, e: r.e, color: c.unknown ? "#4A4C53" : c.color });
+  }
+  for (const list of byDate.values()) list.sort((a, b) => a.s - b.s);
+
+  // ---- period
+  function setPeriod(start, end) { state.start = start; state.end = end; state.open.clear(); state.focus = null; state.pages.clear(); render(true); }
+  function canShift(dir) {
+    const [s, e] = shifted(dir);
+    return dir > 0 ? s <= TODAY : e >= COVER;
+  }
+  function shifted(dir) {
+    const { scale, start, end } = state;
+    if (scale === "range") { const n = span(start, end) * dir; return [add(start, n), add(end, n)]; }
+    if (scale === "day") return [add(start, dir), add(end, dir)];
+    if (scale === "week") return [add(start, 7 * dir), add(end, 7 * dir)];
+    if (scale === "month") { const s = addMonths(start, dir); return [s, monthEnd(s)]; }
+    const y = +start.slice(0, 4) + dir; return [`${y}-01-01`, `${y}-12-31`];
+  }
+  function shift(dir) {
+    if (!canShift(dir)) return;
+    const [s, e] = shifted(dir);
+    state.anchor = min(max(e, COVER), TODAY) > s ? min(e, TODAY) : s;
+    state.anchor = min(max(state.anchor, s), e);
+    setPeriod(s, e);
+  }
+  function setScale(scale) {
+    if (scale === state.scale) return;
+    if (scale === "range") { openSheet("range"); return; }
+    state.scale = scale;
+    const [s, e] = periodOf(scale, state.anchor);
+    setPeriod(s, e);
+  }
+
+  // ---- shares
+  function percents(vals) {
+    const tot = vals.reduce((a, b) => a + b, 0);
+    if (!tot) return vals.map(() => 0);
+    const ex = vals.map(v => v * 100 / tot), fl = ex.map(Math.floor);
+    let rem = 100 - fl.reduce((a, b) => a + b, 0);
+    ex.map((v, i) => [v - fl[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, rem).forEach(([, i]) => fl[i]++);
+    return fl;
+  }
+
+  // ---- ring
+  const NS = "http://www.w3.org/2000/svg", CX = 84, CY = 84, R = 71, SW = 26, GAP = 1.6;
+  const ring = $(".ring"), slicesG = $(".slices", ring), labelsG = $(".labels", ring), splitG = $(".split", ring);
+  let drawn = [];
+  const pt = (a, r) => [CX + r * Math.cos(a * Math.PI / 180), CY + r * Math.sin(a * Math.PI / 180)];
+  function arcPath(a0, a1, r) {
+    if (a1 - a0 >= 359.99) a1 = a0 + 359.99;
+    const [x0, y0] = pt(a0, r), [x1, y1] = pt(a1, r);
+    return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+  }
+  function el(tag, attrs, parent) { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); parent.appendChild(n); return n; }
+  function drawRing(slices, focus, animate) {
+    const target = []; let a = -90;
+    const tot = slices.reduce((s, x) => s + x.ms, 0);
+    for (const x of slices) { const sw = tot ? 360 * x.ms / tot : 0; target.push({ ...x, a0: a, sw }); a += sw; }
+    const prev = new Map(drawn.map(d => [d.key, d]));
+    const t0 = performance.now(), dur = animate && !matchMedia("(prefers-reduced-motion: reduce)").matches ? 220 : 0;
+    const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    const frame = now => {
+      const k = dur ? ease(Math.min(1, (now - t0) / dur)) : 1;
+      const cur = target.map(x => { const p = prev.get(x.key); const a0 = p ? p.a0 + (x.a0 - p.a0) * k : x.a0; const sw = p ? p.sw + (x.sw - p.sw) * k : x.sw * k; return { ...x, a0, sw }; });
+      // excluded slices shrink away at their old place
+      for (const p of drawn) if (!target.find(x => x.key === p.key)) cur.push({ ...p, sw: p.sw * (1 - k), fading: true });
+      paint(cur, focus, k === 1);
+      if (k < 1) requestAnimationFrame(frame); else drawn = target;
+    };
+    requestAnimationFrame(frame);
+  }
+  function paint(cur, focus, settled) {
+    slicesG.replaceChildren(); labelsG.replaceChildren(); splitG.replaceChildren();
+    for (const x of cur) {
+      if (x.sw <= GAP) continue;
+      const op = focus && x.key !== focus ? .32 : 1;
+      const a0 = x.a0 + GAP / 2, a1 = x.a0 + x.sw - GAP / 2;
+      if (x.unknown) {
+        for (let t = a0 + .6; t < a1; t += 2.2) {
+          const [ax, ay] = pt(t, R - SW / 2), [bx, by] = pt(t, R + SW / 2);
+          el("line", { x1: ax.toFixed(2), y1: ay.toFixed(2), x2: bx.toFixed(2), y2: by.toFixed(2), stroke: "#4A4C53", "stroke-width": 1.4, opacity: op }, slicesG);
+        }
+      } else el("path", { d: arcPath(a0, a1, R), fill: "none", stroke: x.color, "stroke-width": SW, opacity: op }, slicesG);
+      if (settled && x.pct >= 8) {
+        const [lx, ly] = pt(x.a0 + x.sw / 2, R);
+        const t = el("text", { x: lx.toFixed(1), y: (ly + 3.6).toFixed(1), "text-anchor": "middle", class: "wedge-label" + (x.unknown ? " on-unknown" : ""), opacity: op }, labelsG);
+        t.textContent = x.pct;
+      }
+      if (settled && focus === x.key && x.groups) {
+        let sa = a0; const gt = x.groups.reduce((s, g) => s + g.ms, 0);
+        for (const g of x.groups) {
+          const gs = (a1 - a0) * g.ms / gt;
+          if (gs > 1.2) el("path", { d: arcPath(sa + .6, sa + gs - .6, R - SW / 2 - 7), fill: "none", stroke: g.color, "stroke-width": 5, ...(g.id === "_none" ? { "stroke-dasharray": "2 2" } : {}) }, splitG);
+          sa += gs;
+        }
+      }
+    }
+  }
+
+  // ---- render
+  function inPeriod(d) { return d >= state.start && d <= state.end; }
+  function render(animate) {
+    const { start, end, scale } = state;
+    // period row
+    const tag = $(".tag"), label = $(".plabel");
+    $$(".scale .scale-tab").forEach(t => t.setAttribute("aria-selected", String(t.dataset.scale === scale)));
+    if (scale === "day") { const d = D(start); tag.textContent = start === TODAY ? "TODAY" : "D" + (span(start.slice(0, 4) + "-01-01", start)); label.textContent = `${WD[d.getUTCDay()]} ${d.getUTCDate()} ${MON[d.getUTCMonth()]}`; }
+    if (scale === "week") { tag.textContent = "W" + String(weekNo(start)).padStart(2, "0"); label.textContent = start.slice(5, 7) === end.slice(5, 7) ? `${short(start)} – ${D(end).getUTCDate()}` : `${short(start)} – ${short(end)}`; }
+    if (scale === "month") { tag.textContent = ""; label.textContent = `${MONTH_NAMES[D(start).getUTCMonth()].toUpperCase()} ${start.slice(0, 4)}`; }
+    if (scale === "year") { tag.textContent = ""; label.textContent = start.slice(0, 4); }
+    if (scale === "range") { tag.textContent = `${span(start, end)} DAYS`; label.textContent = start.slice(5, 7) === end.slice(5, 7) ? `${short(start)} – ${D(end).getUTCDate()}` : `${short(start)} – ${short(end)}`; }
+    $(".prev").disabled = !canShift(-1); $(".next").disabled = !canShift(1);
+
+    // full days: observed for the whole reporting day (today is still going; synthetic tracking began at 04:00 on the 20th)
+    const fullIdx = new Map();
+    for (let d = max(start, COVER); d <= min(end, add(TODAY, -1)); d = add(d, 1)) fullIdx.set(d, fullIdx.size);
+    const n = fullIdx.size;
+    const perDayOn = state.metric === "perday" && scale !== "day" && n > 0;
+
+    // totals
+    let awake = 0;
+    const wakingDaily = new Float64Array(n);
+    for (const c of cats) {
+      c.ms = 0; c.count = 0; c.kinds = 0; c.daily = new Float64Array(n);
+      for (const g of c.groups) {
+        g.ms = 0; g.count = 0; g.daily = new Float64Array(n);
+        for (const r of g.rows) {
+          const on = inPeriod(r.date); r.on = on;
+          if (on) { g.ms += r.e - r.s; g.count++; const i = fullIdx.get(r.date); if (i !== undefined) g.daily[i] += r.e - r.s; }
+        }
+        c.ms += g.ms; c.count += g.count; if (g.count && g.id !== "_none") c.kinds++;
+        g.daily.forEach((v, i) => { c.daily[i] += v; });
+        g.pd = perDay(g.daily);
+      }
+      c.pd = perDay(c.daily);
+      c.daily.forEach((v, i) => { wakingDaily[i] += v; });
+      awake += c.ms;
+    }
+    const wakingPd = perDay(wakingDaily);
+    const known = cats.filter(c => !c.unknown).sort((a, b) => b.ms - a.ms);
+    const unknown = cats.find(c => c.unknown);
+    const ordered = [...known, unknown];
+    const included = ordered.filter(c => c.ms > 0 && !state.excluded.has(c.id));
+    const pc = percents(included.map(c => c.ms));
+    included.forEach((c, i) => c.pct = pc[i]);
+    const shown = included.reduce((s, c) => s + c.ms, 0);
+
+    // list
+    ordered.forEach((c, i) => {
+      c.el.style.order = i;
+      c.el.hidden = c.ms === 0;
+      const ex = state.excluded.has(c.id);
+      c.el.classList.toggle("excluded", ex);
+      $("input", c.el).checked = !ex;
+      if (perDayOn) {
+        $(".c-time", c.el).innerHTML = pdFmt(c.pd.mean);
+        $(".c-pct", c.el).innerHTML = pdFmt(c.pd.median);
+        $(".c-sub", c.el).textContent = `on ${c.pd.daysWith} of ${n} day${n === 1 ? "" : "s"}`;
+      } else {
+        $(".c-time", c.el).innerHTML = hm(c.ms);
+        $(".c-pct", c.el).textContent = ex ? "–" : (c.pct === 0 ? "<1" : c.pct);
+        $(".c-sub", c.el).textContent = `${c.count} stretch${c.count === 1 ? "" : "es"}` + (c.kinds ? ` · ${c.kinds} kind${c.kinds === 1 ? "" : "s"}` : "");
+      }
+      const live = c.groups.filter(g => g.count);
+      c.el.classList.toggle("flat", c.unknown || (live.length === 1 && live[0].id === "_none"));
+      const open = state.open.has(c.id);
+      c.el.classList.toggle("open", open);
+      $(".cat-open", c.el).setAttribute("aria-expanded", String(open));
+      $(".cat-body", c.el).hidden = !open;
+      const body = $(".cat-body", c.el);
+      [...c.groups].sort((a, b) => (a.id === "_none") - (b.id === "_none") || b.ms - a.ms).forEach(g => body.appendChild(g.el));
+      for (const g of c.groups) {
+        g.el.hidden = g.count === 0;
+        $(".g-time", g.el).innerHTML = perDayOn ? pdFmt(g.pd.mean) : hm(g.ms);
+        $(".g-count", g.el).innerHTML = perDayOn ? pdFmt(g.pd.median) : g.count;
+        const key = c.id + "/" + g.id;
+        const gopen = c.el.classList.contains("flat") ? open : state.open.has(key);
+        $(".grp-row", g.el).setAttribute("aria-expanded", String(gopen));
+        const led = $(".ledger", g.el); led.hidden = !gopen;
+        if (gopen) {
+          const limit = (state.pages.get(key) || 1) * PAGE;
+          let shownRows = 0, prev = null;
+          for (const r of g.rows) {
+            const vis = r.on && shownRows < limit;
+            r.el.hidden = !vis;
+            if (vis) { r.el.classList.toggle("first", r.date !== prev); prev = r.date; shownRows++; }
+          }
+          const left = g.count - shownRows, more = $(".more", g.el);
+          more.hidden = left <= 0;
+          if (left > 0) $(".more-btn", g.el).innerHTML = `Show ${Math.min(PAGE, left)} more<span class="n">${left.toLocaleString("en")} left</span>`;
+        }
+      }
+    });
+
+    // stats
+    const elapsed = Math.max(0, span(start, min(end, TODAY)));
+    const observed = Math.max(0, span(max(start, COVER), min(end, TODAY)));
+    const ahead = end > TODAY ? span(max(start, add(TODAY, 1)), end) : 0;
+    const before = start < COVER ? span(start, min(end, add(COVER, -1))) : 0;
+    // list head: TOTAL / PER DAY
+    const list = $(".list");
+    list.classList.toggle("per-day", perDayOn);
+    $$(".metric-tab").forEach(t => {
+      const pd = t.dataset.metric === "perday";
+      t.disabled = pd && (scale === "day" || n === 0);
+      t.setAttribute("aria-selected", String(pd === perDayOn));
+    });
+    $(".col-time").textContent = perDayOn ? "MEAN" : "TIME";
+    $(".col-pct").textContent = perDayOn ? "MEDIAN" : "%";
+    $(".metric-cap").textContent = perDayOn
+      ? `A typical day, from ${n} full day${n === 1 ? "" : "s"}.` + (start <= TODAY && end >= TODAY ? " Today is still going." : "")
+      : "";
+
+    const stats = $(".stats");
+    const anyEx = cats.some(c => state.excluded.has(c.id) && c.ms > 0);
+    const includeAll = `<button type="button" class="include-all">Include all</button>`;
+    let statsHtml;
+    if (anyEx && shown === 0) statsHtml = `<p class="stats-note" style="color:var(--text2);font-size:14px;line-height:20px">Nothing is included.</p>${includeAll}`;
+    else statsHtml = (anyEx
+      ? `<div class="stat"><dt>Shown</dt><dd>${hm(shown)}<span class="of">of ${hm(awake)} awake</span>${includeAll}</dd></div>`
+      : `<div class="stat"><dt>Awake</dt><dd>${awake ? hm(awake) : "—"}</dd></div>`)
+      + (scale === "day" ? "" : `<div class="stat"><dt>Per day</dt><dd>${wakingPd ? `${pdFmt(wakingPd.mean)}<span class="of">median ${pdFmt(wakingPd.median)}</span>` : "—"}</dd></div>`)
+      + `<div class="stat"><dt>Observed</dt><dd>${observed} / ${elapsed} DAY${elapsed === 1 ? "" : "S"}</dd></div>`;
+    const notes = [];
+    if (ahead) notes.push(`So far · ${ahead} day${ahead === 1 ? "" : "s"} to come`);
+    if (before && observed) notes.push(`${before} day${before === 1 ? "" : "s"} before tracking began`);
+    stats.innerHTML = statsHtml + `<p class="stats-note">${notes.join("<br>")}</p>`;
+
+    // empty
+    const empty = $(".empty");
+    empty.textContent = observed === 0 ? "Nothing was collected in this period. Tracking began on 20 Dec 2026." : awake === 0 ? "Nothing observed yet." : "";
+
+    // ring
+    const total = anyEx ? shown : awake;
+    const h = $(".ring-h"), m = $(".ring-m");
+    if (!awake) { h.textContent = "—"; m.textContent = ""; }
+    else {
+      const word = `<span class="w">${anyEx ? "shown" : "awake"}</span>`;
+      if (total >= 60) { h.innerHTML = Math.floor(total / 60) + u("h"); m.innerHTML = `${hm(total % 60)} ${word}`; }
+      else { h.innerHTML = hm(total); m.innerHTML = word; }
+    }
+    const focusCat = state.focus && cats.find(c => c.id === state.focus && !state.excluded.has(c.id) && c.ms);
+    drawRing(included.map(c => ({ key: c.id, ms: c.ms, color: c.color, unknown: c.unknown, pct: c.pct,
+      groups: c.groups.filter(g => g.count).sort((a, b) => (a.id === "_none") - (b.id === "_none") || b.ms - a.ms).map(g => ({ id: g.id, ms: g.ms, color: g.color })) })),
+      focusCat ? focusCat.id : null, animate);
+    ring.setAttribute("aria-label", "Waking time: " + included.map(c => `${c.name} ${c.pct} percent`).join(", "));
+  }
+
+  // ---- events
+  $$(".scale .scale-tab").forEach(t => t.addEventListener("click", () => setScale(t.dataset.scale)));
+  $(".prev").addEventListener("click", () => shift(-1));
+  $(".next").addEventListener("click", () => shift(1));
+  $(".stats").addEventListener("click", e => { if (e.target.closest(".include-all")) { state.excluded.clear(); render(true); } });
+  $$(".metric-tab").forEach(t => t.addEventListener("click", () => { state.metric = t.dataset.metric; render(false); }));
+  for (const c of cats) {
+    $("input", c.el).addEventListener("change", e => { e.target.checked ? state.excluded.delete(c.id) : state.excluded.add(c.id); render(true); });
+    $(".cat-open", c.el).addEventListener("click", () => {
+      if (state.open.has(c.id)) { state.open.delete(c.id); if (state.focus === c.id) state.focus = [...state.open].filter(k => !k.includes("/")).pop() || null; }
+      else { state.open.add(c.id); state.focus = c.id; }
+      render(false);
+    });
+    for (const g of c.groups) {
+      const key = c.id + "/" + g.id;
+      $(".grp-row", g.el).addEventListener("click", () => { state.open.has(key) ? (state.open.delete(key), state.pages.delete(key)) : state.open.add(key); render(false); });
+      $(".more-btn", g.el).addEventListener("click", () => { state.pages.set(key, (state.pages.get(key) || 1) + 1); render(false); });
+      for (const r of g.rows) $(".stretch-btn", r.el).addEventListener("click", () => toast(`Opens ${r.el.querySelector(".s-date").textContent} in Timeline`));
+    }
+  }
+  // tapping a wedge opens its row
+  ring.addEventListener("click", e => {
+    const b = ring.getBoundingClientRect(), x = e.clientX - b.left - CX * b.width / 168, y = e.clientY - b.top - CY * b.height / 168;
+    let a = Math.atan2(y, x) * 180 / Math.PI; if (a < -90) a += 360;
+    const hit = drawn.find(d => a >= d.a0 && a < d.a0 + d.sw);
+    if (!hit) return;
+    const c = cats.find(c => c.id === hit.key);
+    if (!state.open.has(c.id)) { state.open.add(c.id); }
+    state.focus = c.id; render(false);
+    c.el.scrollIntoView({ block: "start", behavior: "smooth" });
+  });
+  const scroller = $(".scroll");
+  scroller.addEventListener("scroll", () => $(".period").classList.toggle("scrolled", scroller.scrollTop > 4), { passive: true });
+  // swipe on the ring block steps the period
+  let sx = null;
+  $(".summary").addEventListener("pointerdown", e => sx = e.clientX);
+  $(".summary").addEventListener("pointerup", e => { if (sx !== null && Math.abs(e.clientX - sx) > 60) shift(e.clientX < sx ? 1 : -1); sx = null; });
+
+  let toastTimer;
+  function toast(msg) {
+    const t = $(".toast"); t.textContent = msg; t.classList.add("on");
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 1800);
+  }
+
+  // ---- picker sheet
+  const phone = $(".phone"), sheet = $(".sheet");
+  let draft = null, sheetMode = null, shownMonth = null;
+  function openSheet(mode) {
+    sheetMode = mode;
+    draft = mode === "range" ? { a: state.start < COVER ? COVER : state.start, b: min(state.end, TODAY), picking: false } : { a: state.start, b: state.end };
+    shownMonth = (mode === "range" ? draft.b : min(state.anchor, TODAY)).slice(0, 7);
+    $(".sheet-title").textContent = { day: "Choose a day", week: "Choose a week", range: "Choose days", month: "Choose a month", year: "Choose a year" }[mode];
+    drawSheet();
+    phone.classList.add("sheet-open"); sheet.setAttribute("aria-hidden", "false"); $(".scrim").hidden = false;
+    setTimeout(() => $(".sheet-title").focus({ preventScroll: true }), 50);
+  }
+  function closeSheet() { phone.classList.remove("sheet-open"); sheet.setAttribute("aria-hidden", "true"); setTimeout(() => { if (!phone.classList.contains("sheet-open")) $(".scrim").hidden = true; }, 260); $(".period-label").focus(); }
+  function composition(dates) {
+    const tot = new Map(); let all = 0;
+    for (const d of dates) for (const s of byDate.get(d) || []) { tot.set(s.color, (tot.get(s.color) || 0) + s.e - s.s); all += s.e - s.s; }
+    if (!all) return null;
+    let a = 0; const stops = [];
+    [...tot.entries()].sort((x, y) => y[1] - x[1]).forEach(([c, ms]) => { const b = a + ms * 100 / all; stops.push(`${c} ${a.toFixed(2)}% ${b.toFixed(2)}%`); a = b; });
+    return `linear-gradient(to right, ${stops.join(",")})`;
+  }
+  function drawSheet() {
+    const body = $(".sheet-body"); body.replaceChildren();
+    const ok = $(".sheet .btn-fill");
+    if (sheetMode === "month" || sheetMode === "year") {
+      if (sheetMode === "month") {
+        const y = shownMonth.slice(0, 4);
+        body.insertAdjacentHTML("beforeend", `<div class="pager"><span class="plabel">${y}</span></div><div class="months"></div>`);
+        const grid = $(".months", body);
+        for (let i = 0; i < 12; i++) {
+          const s = `${y}-${String(i + 1).padStart(2, "0")}-01`, e = monthEnd(s);
+          const dates = []; for (let d = s; d <= e; d = add(d, 1)) dates.push(d);
+          const comp = composition(dates), fut = s > TODAY;
+          const b = document.createElement("button"); b.type = "button";
+          b.className = "month" + (comp ? " has" : "") + (fut ? " future" : "") + (draft.a === s ? " sel brk" : "");
+          b.disabled = !comp; b.innerHTML = `<span class="mn">${MONTH_NAMES[i]}</span><span class="strip" style="background:${comp || "transparent"}"></span>`;
+          b.addEventListener("click", () => { draft = { a: s, b: e }; drawSheet(); });
+          grid.appendChild(b);
+        }
+        $(".draft").textContent = `${MONTH_NAMES[D(draft.a).getUTCMonth()].toUpperCase()} ${draft.a.slice(0, 4)}`;
+      } else {
+        body.insertAdjacentHTML("beforeend", `<div class="years"></div>`);
+        for (let y = +COVER.slice(0, 4); y <= +TODAY.slice(0, 4); y++) {
+          const dates = [...byDate.keys()].filter(d => d.startsWith(String(y)));
+          const b = document.createElement("button"); b.type = "button";
+          b.className = "year" + (draft.a.startsWith(String(y)) ? " sel brk" : "");
+          b.innerHTML = `<span class="plabel">${y}</span><span class="strip" style="background:${composition(dates)}"></span>`;
+          b.addEventListener("click", () => { draft = { a: `${y}-01-01`, b: `${y}-12-31` }; drawSheet(); });
+          $(".years", body).appendChild(b);
+        }
+        $(".draft").textContent = draft.a.slice(0, 4);
+      }
+      $(".hint").textContent = "";
+      ok.disabled = false;
+      return;
+    }
+    const first = shownMonth + "-01";
+    body.insertAdjacentHTML("beforeend", `<div class="pager"><span class="plabel">${MONTH_NAMES[D(first).getUTCMonth()].toUpperCase()} ${first.slice(0, 4)}</span>
+      <button type="button" class="icon-btn m-prev" aria-label="Previous month">${$(".prev").innerHTML}</button>
+      <button type="button" class="icon-btn m-next" aria-label="Next month">${$(".next").innerHTML}</button></div>
+      <div class="wk">${["S","M","T","W","T","F","S"].map(x => `<span>${x}</span>`).join("")}</div><div class="grid" role="grid"></div>`);
+    $(".m-prev", body).disabled = first <= FIRST_MONTH + "-01";
+    $(".m-next", body).disabled = shownMonth >= TODAY.slice(0, 7);
+    $(".m-prev", body).addEventListener("click", () => { shownMonth = addMonths(first, -1).slice(0, 7); drawSheet(); });
+    $(".m-next", body).addEventListener("click", () => { shownMonth = addMonths(first, 1).slice(0, 7); drawSheet(); });
+    const grid = $(".grid", body), last = monthEnd(first), lead = D(first).getUTCDay();
+    for (let i = 0; i < lead; i++) grid.insertAdjacentHTML("beforeend", `<span class="cell blank"></span>`);
+    const lo = min(draft.a, draft.b), hi = max(draft.a, draft.b);
+    for (let d = first; d <= last; d = add(d, 1)) {
+      const list = byDate.get(d), fut = d > TODAY, filled = !!list && !fut;
+      const c = document.createElement(filled ? "button" : "span");
+      c.className = "cell" + (filled ? " filled" : "") + (fut ? " future" : "");
+      c.innerHTML = `<span class="d">${D(d).getUTCDate()}</span>`;
+      if (filled) {
+        c.type = "button"; c.setAttribute("aria-label", d);
+        const w0 = list[0].s, w1 = list[list.length - 1].e;
+        c.style.background = `linear-gradient(to bottom, ${list.map(s => `${s.color} ${((s.s - w0) * 100 / (w1 - w0)).toFixed(2)}% ${((s.e - w0) * 100 / (w1 - w0)).toFixed(2)}%`).join(",")})`;
+        c.addEventListener("click", () => pick(d));
+      }
+      if (sheetMode === "day" && d === draft.a) c.classList.add("sel", "brk");
+      if (sheetMode === "range") {
+        if (filled && (d < lo || d > hi)) c.classList.add("dim");
+        if (d === draft.a || d === draft.b) c.classList.add("sel", "brk");
+      }
+      grid.appendChild(c);
+    }
+    if (sheetMode === "week") {
+      const cells = $$(".cell", grid), ws = weekStart(draft.a);
+      const idx = cells.findIndex((_, i) => i >= lead && add(first, i - lead) === ws);
+      const startIdx = idx >= 0 ? idx : (ws < first ? 0 : -1);
+      if (startIdx >= 0 || (add(ws, 6) >= first && ws <= last)) {
+        const row = Math.floor((ws < first ? lead : startIdx) / 7);
+        const m = document.createElement("span"); m.className = "weekmark brk";
+        m.style.cssText = `left:0;right:0;top:${row * 40}px;height:38px`;
+        grid.appendChild(m);
+      }
+    }
+    const n = span(min(draft.a, draft.b), max(draft.a, draft.b));
+    $(".draft").textContent = sheetMode === "day" ? (() => { const x = D(draft.a); return `${WD[x.getUTCDay()]} ${x.getUTCDate()} ${MON[x.getUTCMonth()]}`; })()
+      : sheetMode === "week" ? `W${String(weekNo(weekStart(draft.a))).padStart(2, "0")} · ${short(weekStart(draft.a))} – ${short(add(weekStart(draft.a), 6))}`
+      : draft.picking ? `${short(draft.a)} – …` : `${short(lo)} – ${short(hi)} · ${n} DAY${n === 1 ? "" : "S"}`;
+    $(".hint").textContent = sheetMode === "range" ? (draft.picking ? "Now tap the last day." : "Tap the first day, then the last." + (shownMonth <= COVER.slice(0, 7) ? " Days before 20 Dec weren’t collected." : "")) : "";
+    ok.disabled = sheetMode === "range" && draft.picking;
+  }
+  function pick(d) {
+    if (sheetMode === "range") {
+      if (!draft.picking) draft = { a: d, b: d, picking: true };
+      else { draft = { a: min(draft.a, d), b: max(draft.a, d), picking: false }; }
+    } else draft = { a: d, b: d };
+    drawSheet();
+  }
+  $(".sheet .btn-text").addEventListener("click", closeSheet);
+  $(".scrim").addEventListener("click", closeSheet);
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && phone.classList.contains("sheet-open")) closeSheet(); });
+  $(".sheet .btn-fill").addEventListener("click", () => {
+    state.scale = sheetMode;
+    if (sheetMode === "range") { state.anchor = draft.b; setPeriod(draft.a, draft.b); }
+    else { state.anchor = min(draft.b, TODAY) < draft.a ? draft.a : min(draft.b, TODAY); if (sheetMode !== "day") state.anchor = min(max(state.anchor, COVER), TODAY); const [s, e] = periodOf(sheetMode, sheetMode === "day" ? draft.a : state.anchor); setPeriod(s, e); }
+    closeSheet();
+  });
+  $(".period-label").addEventListener("click", () => openSheet(state.scale));
+
+  for (const c of cats) for (const g of c.groups) for (const r of g.rows) $(".s-dur", r.el).innerHTML = hm(r.e - r.s);
+  render(false);
+})();
+</script>
+</body>
+</html>

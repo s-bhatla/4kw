@@ -97,6 +97,7 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
     val catalog by viewModel.catalog.collectAsStateWithLifecycle()
     val vacation by viewModel.vacation.collectAsStateWithLifecycle()
+    val focus by viewModel.timelineFocus.collectAsStateWithLifecycle()
     var weekMode by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     var answering by remember { mutableStateOf<GapInfo?>(null) }
@@ -171,7 +172,7 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
         )
         val current = day ?: return@Column
         ScaleSwitch(weekMode, onChange = { weekMode = it })
-        GlanceHeader(current, cal, catalog, weekMode, firstDayOfWeek)
+        ShareHeader(current, cal, catalog, weekMode, firstDayOfWeek)
         RuledDayView(
             day = current,
             wholeDay = config.showWholeDay,
@@ -180,6 +181,8 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             onEdit = { editing = it },
             onAdjust = { target, to -> target.block?.let { viewModel.adjust(target.interval, to, it) } },
             onSetWake = { at -> viewModel.setWake(current.date, at) },
+            focus = focus,
+            onFocusHandled = viewModel::consumeTimelineFocus,
         )
     }
 
@@ -375,7 +378,7 @@ private fun ScaleSwitch(weekMode: Boolean, onChange: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun GlanceHeader(day: DayView, cal: CalendarView, catalog: Catalog, weekMode: Boolean, firstDayOfWeek: java.time.DayOfWeek) {
+private fun ShareHeader(day: DayView, cal: CalendarView, catalog: Catalog, weekMode: Boolean, firstDayOfWeek: java.time.DayOfWeek) {
     val shares = remember(day, cal, weekMode) {
         if (!weekMode) {
             day.wakingShares
@@ -407,12 +410,10 @@ private fun GlanceHeader(day: DayView, cal: CalendarView, catalog: Catalog, week
                 modifier = Modifier.padding(top = 6.dp),
             )
             if (wakingMs > 0) {
-                Text(
-                    "AWAKE ${hoursMinutes(wakingMs)}",
-                    style = Mono.Small,
-                    color = Ink.Text3,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
+                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Awake ", style = MaterialTheme.typography.labelSmall, color = Ink.Text3)
+                    Text(durationText(wakingMs), style = Mono.Small, color = Ink.Text2)
+                }
             }
         }
         if (wakingMs > 0) {
@@ -457,7 +458,7 @@ private fun WakingRing(shares: List<Pair<Category?, Long>>, totalMs: Long) {
                 angle += sweep
             }
         }
-        Text(if (totalMs >= HOUR) "${totalMs / HOUR}H" else "${totalMs / MINUTE}M", style = Mono.Figure, color = Ink.Text)
+        Text(if (totalMs >= HOUR) hoursText(totalMs) else durationText(totalMs, 0.62f), style = Mono.Figure, color = Ink.Text)
     }
 }
 
@@ -515,7 +516,7 @@ private fun Swatch(category: Category?) {
  * Week number in the same week convention the grid uses (the locale's first day of week). A week that
  * already belongs to next year (or still to last year) says which: "W01·27" on 29 December 2026.
  */
-private fun weekCode(date: LocalDate): String {
+internal fun weekCode(date: LocalDate): String {
     val fields = WeekFields.of(Locale.getDefault())
     val week = "W%02d".format(date.get(fields.weekOfWeekBasedYear()))
     val year = date.get(fields.weekBasedYear())
@@ -524,4 +525,3 @@ private fun weekCode(date: LocalDate): String {
 
 private fun percent(ms: Long, total: Long): Int = if (total <= 0) 0 else ((ms * 100 + total / 2) / total).toInt()
 
-private fun hoursMinutes(ms: Long): String = "%dH%02d".format(ms / HOUR, (ms % HOUR) / MINUTE)

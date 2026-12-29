@@ -126,7 +126,7 @@ Neutral ink with a fixed categorical palette; nothing else carries hue.
 ### Tertiary: the category palette
 Each category has one colour, identical in the month cells, the ruled lines, the ring, the legend and the chips: Work (category-work), Social (category-social), Health (category-health), Vacation (category-vacation), Errands (category-errands), Learning (category-learning), Hobbies (category-hobby), Meals (category-meals), Relaxing (category-relax), Sleep (category-sleep), Screen time (category-screen, also the phone-in-use edge marks), Other (category-other).
 
-**Subcategory shades.** A subcategory (Work: Working, Office, Commute; Social: Going out, Friends, Family; Health: Gym, Walk, Running, Exercise; Errands: Paperwork, Groceries, Shopping, Chores; Screen time: YouTube, Instagram) is drawn in a shade of its category: the category colour stepped 0.06 in OKLCH lightness with hue held (one step lighter, one darker, two lighter, …, within L 0.32–0.93), chroma lowered only to stay in sRGB. Shades appear only where a single stretch of time is drawn (ruled lines, picker and place dots); the month cells, ring and legend stay at category level. Every category colour and every shade stays at least 0.05 apart in OKLab, and every shade within 3° of its category's hue.
+**Subcategory shades.** A subcategory (Work: Working, Office, Commute; Social: Going out, Friends, Family; Health: Gym, Walk, Running, Exercise; Errands: Paperwork, Groceries, Shopping, Chores; Screen time: YouTube, Instagram) is drawn in a shade of its category: the category colour stepped 0.06 in OKLCH lightness with hue held (one step lighter, one darker, two lighter, …, within L 0.32–0.93), chroma lowered only to stay in sRGB. Shades appear only where a single stretch of time is drawn (ruled lines, picker and place dots) or where one category is broken down into its subcategories (Glance's subcategory rows and the split arc); the month cells, ring and legend stay at category level. Every category colour and every shade stays at least 0.05 apart in OKLab, and every shade within 3° of its category's hue.
 
 ### Neutral
 - **Ground** (ground): screen background, M3 `background`/`surface`; also the 62%-alpha plate behind dates on filled cells.
@@ -164,11 +164,13 @@ Each category has one colour, identical in the month cells, the ruled lines, the
 ### Named Rules
 **The Measurement Voice Rule.** Monospace only for numbers, times and codes, never for prose or labels.
 
+**The Duration Rule.** A length of time is written `13h 05m`: Martian Mono figures, then lowercase `h` and `m` at 78% of the figure size in Text 3, minutes zero-padded after hours, `45m` under an hour, `0m` for none. The units are there to be read, not looked at, so the figures lead. Clock times (`07:10`), dates, codes and percentages are not durations and keep their own forms. Replaces the earlier `13H05` / `72H` form, which read as code.
+
 ## Layout
 
 A single scrolling column. The month header (56dp app bar row) and a Sunday-first 7-column grid of 38dp cells with 2dp gaps lead; a 16dp gutter holds both edges. Below the day header (date, 72dp ring, legend) the ruled day runs: a 28dp ruler, an 8dp column gap, a 152dp label column, the line field, and a 4dp Phone column at the right edge. Each line occupies a 14dp row. Density is high and even; spacing steps are small (2, 3, 4, 6, 8, 10, 12, 14, 16, 20, 24dp). Touch targets keep a 48dp minimum height even when the visible mark is smaller.
 
-**Motion: the fold.** Scrolling the day collapses the month grid toward one 38dp row (the selected week), driven by the scroll itself; the fold toggle animates the same height. Nothing else animates beyond M3 defaults and pager scrolling.
+**Motion: the fold.** Scrolling the day collapses the month grid toward one 38dp row (the selected week), driven by the scroll itself; the fold toggle animates the same height. Glance's ring reflows its wedges when a row is checked or unchecked, and its split arc appears when a category opens, both in the fold's 220ms FastOutSlowIn. Nothing else animates beyond M3 defaults and pager scrolling.
 
 ## Elevation & Depth
 
@@ -202,6 +204,11 @@ Marks are near-square: 2dp corners on month cells, the run detail panel and the 
 
 ### Ring and legend
 - 72dp ring, 9dp stroke on a hairline track, segments per category, total in mono-figure at centre. Legend: swatch, Text 2 name, mono-figure percent; one column for up to six entries so names stay whole, two columns for seven or eight (anything smaller folds into "Rest"). Unknown's swatch is an 8dp dashed outline in Text 3.
+
+### Glance (signature)
+- The Glance tab: DAY · WEEK · MONTH · YEAR · RANGE in the bracket-tab style, a period row (`‹ [W52] DEC 20 – 26 ›`, the label opens a picker sheet built on the month grid), then a 168dp ring (26dp stroke, 1.6° gaps, percentages in ground ink on wedges of 8% and more, unknown as radial minute ticks) beside Awake / Per day / Observed.
+- The list below: category rows (an M3 Checkbox in the category colour includes or excludes it, and the ring and percentages recompute over what is included), subcategory rows with shade dots, and a ledger of every stretch that opens it in the Timeline. A TOTAL / PER DAY switch swaps time and percent for the mean and median of a typical full day.
+- Opening a category dims the other wedges to 32% and splits its wedge into subcategory shades on a 5dp inner arc.
 
 ### Chips
 - M3 FilterChip with a circular category dot as leading icon. Unselected: no fill, 1dp Outline edge, Text 2 label. Selected: Surface 3 fill, 1dp Bright Ink edge, Bright Ink label, so the choice reads on every surface.
