@@ -94,6 +94,10 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                 PlacesSection(viewModel)
             }
 
+            Section("Devices") {
+                DevicesSection(viewModel)
+            }
+
             Section("Vacation") {
                 val hasHome = places.any { it.kind == PlaceKind.HOME }
                 Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {

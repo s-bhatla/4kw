@@ -140,7 +140,9 @@ Each category has one colour, identical in the month cells, the ruled lines, the
 - **Unknown Grey** (unknown): observed but unexplained time, always drawn as minute dashes or as a dashed outline swatch, never as a solid fill in the timeline.
 
 ### Named Rules
-**The Colour Is Data Rule.** Hue appears only as a category colour, a subcategory shade or pending red. Chrome, controls and emphasis stay in the neutral ink.
+**The Colour Is Data Rule.** Hue appears only as a category colour, a subcategory shade, pending red, or an app tint on a computer's evidence. Chrome, controls and emphasis stay in the neutral ink.
+
+**App tints.** A computer's apps are told apart by muted tints (OKLCH L 0.76, C 0.09) at six hues, 25°, 80°, 130°, 175°, 215° and 250°, with nothing between blue and red. Each app keeps the hue its name hashes to unless a busier app that day holds it, so two apps on screen never share one. They appear only on device lanes and in a stretch's computer detail, never on the day's lines, the month or the ring, and their low chroma keeps them quieter than any category.
 
 **The Unknown Is Never Red Rule.** Unknown time is minute-dashed grey; red means only "a question is waiting for you."
 
@@ -199,6 +201,8 @@ Marks are near-square: 2dp corners on month cells, the run detail panel and the 
 - Ruler axis ticks: 9dp major (Text 3), 6dp hour (Outline), 3dp quarter (Hairline); every hour numbered in mono-tiny.
 - Run labels appear at changes in Text 2 (red when pending), followed by a compact mono-small range: "21:45–22:10", or in 12-hour time "9:45–10:10p" and "11:30a–12:15p", so both ends always fit.
 - Phone edge marks in category-screen, proportional height, minimum 3dp.
+- Device lanes (up to 4 computers): a 4dp column per computer on an 18dp pitch, left of the Phone column, each under its line icon in the key row (tap syncs, long press says when it last synced). A lane's mark per line is proportional to the time someone was at the computer, in the tint of the app most in front. After its last sync a lane is filled in Hairline: not synced yet, never time away.
+- Computer detail in the run detail panel, one per computer used during the stretch, under a hairline: line icon, name, "in use" and its duration; a 10dp strip across the stretch with each app's time in its tint, hour ticks, and the stretch's ends in mono-tiny; then the stretch's apps in order as rows (mono-small range, 6dp tint dot, browser tab title or app name in bodySmall with the app after a title in Text 3, duration), five shown before "Show all". The panel scrolls when it doesn't fit.
 - Now line: 1dp Bright Ink rule with a "NOW" mono-tiny stamp; a run label the stamp would cover moves just below it.
 - Selecting a run brackets only its outer corners and opens the run detail panel (Surface 1, hairline border, 2dp corners) inline.
 
@@ -241,7 +245,7 @@ Marks are near-square: 2dp corners on month cells, the run detail panel and the 
 - Removing a place, removing an entry and marking time unknown act at once and offer an M3 snackbar with "Undo" (inverse surface Bright Ink, action in Surface 3).
 
 ### Settings
-- A single column of sections, each opened by a hairline with 20dp above its heading and 6dp below; headings in labelLarge Text 2, smaller than the rows they head. Sections: Timeline (whole day, day start, categories), Sleep, Questions, Places, Vacation, Updates.
+- A single column of sections, each opened by a hairline with 20dp above its heading and 6dp below; headings in labelLarge Text 2, smaller than the rows they head. Sections: Timeline (whole day, day start, categories), Sleep, Questions, Places, Devices, Vacation, Updates.
 - Switches: M3 Switch, off state with a Text 3 thumb and edge so it stays visible on the ground.
 - Steppers: label in bodyLarge, minus and plus icon buttons, the value in mono-label. Clock times (sleep window) are a mono-label value in a 1dp Outline box that opens a time-input dialog.
 - Places: rows between hairlines (Home icon or category dot, name in bodyLarge, what it counts as and its radius in mono below), a remove icon button, then "Save my current location" ("Save Home here" until Home exists).

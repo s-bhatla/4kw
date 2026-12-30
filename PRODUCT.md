@@ -29,7 +29,8 @@ Named after Oliver Burkeman's *Four Thousand Weeks*. It is not a screen-time or 
 
 ## Capabilities and Constraints
 - Kotlin, Jetpack Compose, Material 3, Room; Android Gradle plugin 8.13, compileSdk 36.
-- Tracked data stays on the phone: no server, no sync. The only network use is checking GitHub Releases for an update when asked.
+- Tracked data stays on the phone: no server, no cloud sync. The network is used for two things only: checking GitHub Releases for an update when asked, and reading the owner's own computers' ActivityWatch over the same Wi-Fi (Settings › Devices).
+- Each added computer (up to 4) gets a thin lane beside the phone lane showing when someone was at it, tinted by the app most in front. Tapping a stretch of the day shows what each computer was used for during it: its apps in order, and for browsers the tab's title (the only window titles stored). Lanes are evidence only: they never change the day's stretches or the questions. Past a lane's last read it is shaded "not synced yet", never read as time away.
 - Phone usage has its own lane alongside "life". Primary accounting never double counts time.
 - "Unknown" (observed but unexplained) and "not collected" (before tracking began, or the future) are different states, and the UI keeps them visibly apart.
 - Categories and subcategories are editable (add, rename, recolour; built-ins can't be removed). Built-in set: Work (Working, Office, Commute), Social (Going out, Friends, Family), Health (Gym, Walk, Running, Exercise), Vacation, Errands (Paperwork, Groceries, Shopping, Chores), Learning, Hobbies, Meals, Relaxing, Sleep, Screen time (YouTube, Instagram, both filled in from app usage; other observed phone use also counts here), Other.

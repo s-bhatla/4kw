@@ -1,5 +1,6 @@
 package com.sbhatla.fourkw.ui
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
@@ -10,7 +11,9 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -60,6 +63,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -81,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import com.sbhatla.fourkw.domain.BlockSource
 import com.sbhatla.fourkw.domain.Builtin
 import com.sbhatla.fourkw.domain.DayView
+import com.sbhatla.fourkw.domain.DeviceLane
 import com.sbhatla.fourkw.domain.GapInfo
 import com.sbhatla.fourkw.domain.Interval
 import com.sbhatla.fourkw.domain.MINUTE
@@ -100,6 +105,9 @@ private val RowHeight = 14.dp
 private val RulerWidth = 28.dp
 private val LabelWidth = 152.dp
 private val PhoneWidth = 4.dp
+
+/** Distance between neighbouring lanes (devices and phone), wide enough for each lane's icon above it. */
+private val LanePitch = 18.dp
 private val ColumnGap = 8.dp
 private val KeyHeight = 40.dp
 
@@ -129,6 +137,12 @@ internal fun RuledDayView(
     /** Show everything observed instead of only the waking hours. */
     wholeDay: Boolean,
     phoneColor: Color,
+    /** One lane per device, left of the phone lane: when someone was at that computer. */
+    lanes: List<DeviceLane>,
+    /** Devices being read right now. */
+    syncing: Set<Long>,
+    /** Tapping a device's icon reads it now. */
+    onSyncDevice: (DeviceLane) -> Unit,
     onAnswer: (GapInfo) -> Unit,
     onEdit: (EditTarget) -> Unit,
     /** Moves a stretch of the day to new times, keeping what it is. */
@@ -151,9 +165,12 @@ internal fun RuledDayView(
         })
     }
     if (slices.isEmpty()) {
-        LinesKey(day, zone, phoneColor, onEditWake = { editingWake = true })
+        LinesKey(day, zone, phoneColor, laneCount = 0, onEditWake = { editingWake = true })
         return
     }
+    // Time each device was in use inside each line, lane by lane, drawn in the tint of the app most in front.
+    val laneMs = remember(slices, lanes) { lanes.map { lane -> sliceCoverage(slices, lane.active) } }
+    val laneTints = remember(slices, lanes, phoneColor) { lanes.map { lane -> sliceTints(slices, lane, phoneColor) } }
     val runs = remember(slices) {
         val out = ArrayList<Run>()
         var start = 0
@@ -191,13 +208,14 @@ internal fun RuledDayView(
     val nowLabel = remember(day.observedUntil, day.isToday) {
         if (day.isToday) measurer.measure("NOW ${Format.time(day.observedUntil, zone)}", Mono.Tiny.copy(color = Ink.Text)) else null
     }
-    val descriptions = remember(runs) { runs.map { runDescription(it, slices, zone) } }
+    val descriptions = remember(runs, laneMs) { runs.map { runDescription(it, slices, zone, lanes, laneMs) } }
 
     var selected by remember(day.date) { mutableStateOf<Run?>(null) }
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val retime = remember(day.date) { Retimer() }
+    retime.lanes = lanes.size
     // Plain fields, read only by gestures and drawing: updating them never recomposes.
     retime.ruler = remember(day, wholeDay, slices, runs, firstIndex, rowCount, density) {
         val shown = RuledDay.shown(day, wholeDay)
@@ -280,12 +298,13 @@ internal fun RuledDayView(
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     }, onStep = { haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }),
             ) {
-                LinesKey(day, zone, phoneColor, onEditWake = { editingWake = true })
+                LinesKey(day, zone, phoneColor, laneCount = lanes.size, onEditWake = { editingWake = true })
+                if (lanes.isNotEmpty()) LaneHeads(lanes, syncing, zone, onSyncDevice)
                 Canvas(Modifier.fillMaxSize().graphicsLayer()) {
-                    drawDay(day, slices, runs, labels, hourLabels, nowLabel, minuteOfRow, firstIndex, selected, phoneColor)
+                    drawDay(day, slices, runs, labels, hourLabels, nowLabel, minuteOfRow, firstIndex, selected, phoneColor, lanes, laneMs, laneTints)
                 }
                 Canvas(Modifier.fillMaxSize()) {
-                    retime.session?.let { drawRetime(it, retime.ruler, retimeColor, tagMeasurer, zone) }
+                    retime.session?.let { drawRetime(it, retime.ruler, retime.lanes, retimeColor, tagMeasurer, zone) }
                 }
                 runs.forEachIndexed { i, run ->
                     val description = descriptions[i]
@@ -324,6 +343,7 @@ internal fun RuledDayView(
             selected?.let { run ->
                 RunDetail(
                     run.head,
+                    lanes = lanes,
                     onEdit = onEdit,
                     onRetime = {
                         selected = null
@@ -404,6 +424,9 @@ private class Grab(val edge: Edge, val pressY: Float, val pressAt: Long, val edg
 private class Retimer {
     var session by mutableStateOf<Retime?>(null)
     lateinit var ruler: Ruler
+
+    /** Device lanes shown, which narrows the lines. */
+    var lanes = 0
 
     /** A long press on the day: a coloured stretch is picked up by its nearer end; anywhere else starts a new entry. */
     fun begin(y: Float): Grab? {
@@ -490,21 +513,26 @@ private class Retimer {
     }
 }
 
-/** Horizontal layout of the day, shared by drawing and touch. */
-private class Columns(width: Float, density: Density) {
+/** Horizontal layout of the day, shared by drawing and touch: lines, labels, then [lanes] device lanes and the phone lane. */
+private class Columns(width: Float, density: Density, private val lanes: Int) {
     val lineLeft: Float
     val lineRight: Float
     val labelLeft: Float
     val phoneLeft: Float
+    private val pitch: Float
     val lineSpan: Float get() = lineRight - lineLeft
+
+    /** Left edge of device lane [i], counted from the left. */
+    fun laneLeft(i: Int): Float = phoneLeft - (lanes - i) * pitch
 
     init {
         with(density) {
             val gutter = Gutter.toPx()
             val gap = ColumnGap.toPx()
+            pitch = LanePitch.toPx()
             lineLeft = gutter + RulerWidth.toPx() + gap
             phoneLeft = width - gutter - PhoneWidth.toPx()
-            labelLeft = phoneLeft - gap - LabelWidth.toPx()
+            labelLeft = phoneLeft - lanes * pitch - gap - LabelWidth.toPx()
             lineRight = labelLeft - gap
         }
     }
@@ -523,7 +551,7 @@ private fun Modifier.retimeGestures(
 ): Modifier = pointerInput(retime) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
-        val columns = Columns(size.width.toFloat(), this)
+        val columns = Columns(size.width.toFloat(), this, retime.lanes)
         var grab = retime.grabEnd(down.position.x, down.position.y, columns, HandleReach.toPx())
         var pointer = down.id
         if (grab != null) {
@@ -569,8 +597,8 @@ private fun Modifier.retimeGestures(
 }
 
 /** The stretch being re-timed, bright over the dimmed day, with a mark and a time at each end. */
-private fun DrawScope.drawRetime(s: Retime, r: Ruler, color: Color, measurer: TextMeasurer, zone: ZoneId) {
-    val columns = Columns(size.width, this)
+private fun DrawScope.drawRetime(s: Retime, r: Ruler, lanes: Int, color: Color, measurer: TextMeasurer, zone: ZoneId) {
+    val columns = Columns(size.width, this, lanes)
     drawRect(Ink.Ground.copy(alpha = 0.72f), Offset(0f, r.top), Size(size.width, r.rows * r.row))
 
     val startRow = r.rowOfEdge(Edge.START, s.start)
@@ -692,18 +720,34 @@ private fun DrawScope.drawDay(
     firstIndex: Int,
     selected: Run?,
     phoneColor: Color,
+    lanes: List<DeviceLane>,
+    laneMs: List<LongArray>,
+    laneTints: List<Array<Color>>,
 ) {
     val rowPx = RowHeight.toPx()
     val top = KeyHeight.toPx()
     val gutter = Gutter.toPx()
     val rulerRight = gutter + RulerWidth.toPx()
-    val columns = Columns(size.width, this)
+    val columns = Columns(size.width, this, lanes.size)
     val lineLeft = columns.lineLeft
     val phoneLeft = columns.phoneLeft
     val labelLeft = columns.labelLeft
     val lineRight = columns.lineRight
     val lineSpan = columns.lineSpan
     val rows = minuteOfRow.size
+    val laneWidth = PhoneWidth.toPx()
+
+    // Device lanes: past the last read a lane is faintly filled, "not synced yet", never mistaken for time away.
+    lanes.forEachIndexed { j, lane ->
+        val synced = lane.syncedThrough ?: Long.MIN_VALUE
+        val firstStale = slices.indexOfFirst { it.interval.end > synced && it.interval.start < day.observedUntil }
+        if (firstStale >= 0) {
+            val lastStale = slices.indexOfLast { it.interval.start < day.observedUntil }
+            if (lastStale >= firstStale) {
+                drawRect(Ink.Hairline, Offset(columns.laneLeft(j), top + firstStale * rowPx), Size(laneWidth, (lastStale - firstStale + 1) * rowPx))
+            }
+        }
+    }
 
     // Ruler: a spine, a fine tick per quarter hour, longer each hour and longest every two, every hour labelled.
     drawLine(Ink.Hairline, Offset(rulerRight - 0.5f, top), Offset(rulerRight - 0.5f, top + rows * rowPx), 1f)
@@ -753,6 +797,12 @@ private fun DrawScope.drawDay(
         if (slice.phoneMs > 0) {
             val h = (rowPx * slice.phoneMs / RuledDay.SLICE_MS).coerceIn(3.dp.toPx(), rowPx)
             drawRect(phoneColor, Offset(phoneLeft, cy - h / 2), Size(PhoneWidth.toPx(), h))
+        }
+        laneMs.forEachIndexed { j, ms ->
+            if (ms[i] > 0) {
+                val h = (rowPx * ms[i] / RuledDay.SLICE_MS).coerceIn(3.dp.toPx(), rowPx)
+                drawRect(laneTints[j][i], Offset(columns.laneLeft(j), cy - h / 2), Size(laneWidth, h))
+            }
         }
     }
 
@@ -818,7 +868,33 @@ private fun runLabel(head: Slice, zone: ZoneId, nameStyle: androidx.compose.ui.t
     }
 }
 
-private fun runDescription(run: Run, slices: List<Slice>, zone: ZoneId): String {
+/** Time inside each slice covered by [intervals] (chronological, disjoint). */
+private fun sliceCoverage(slices: List<Slice>, intervals: List<Interval>): LongArray {
+    val out = LongArray(slices.size)
+    var k = 0
+    slices.forEachIndexed { i, slice ->
+        while (k < intervals.size && intervals[k].end <= slice.interval.start) k++
+        var m = k
+        while (m < intervals.size && intervals[m].start < slice.interval.end) {
+            out[i] += intervals[m].intersect(slice.interval)?.durationMs ?: 0
+            m++
+        }
+    }
+    return out
+}
+
+/** Per slice, the tint of the app most in front on [lane]; [fallback] where no app is known. */
+private fun sliceTints(slices: List<Slice>, lane: DeviceLane, fallback: Color): Array<Color> = Array(slices.size) { i ->
+    val slice = slices[i].interval
+    val ms = HashMap<String, Long>()
+    for (a in lane.apps) {
+        val part = a.interval.intersect(slice) ?: continue
+        ms[a.app] = (ms[a.app] ?: 0) + part.durationMs
+    }
+    ms.maxByOrNull { it.value }?.key?.let { lane.tints[it] }?.let(::Color) ?: fallback
+}
+
+private fun runDescription(run: Run, slices: List<Slice>, zone: ZoneId, lanes: List<DeviceLane>, laneMs: List<LongArray>): String {
     val head = run.head
     val what = when (head.kind) {
         SliceKind.LIFE -> head.block!!.label
@@ -826,14 +902,60 @@ private fun runDescription(run: Run, slices: List<Slice>, zone: ZoneId): String 
         SliceKind.UNKNOWN -> "Unknown"
     }
     val phone = if ((run.first..run.last).any { slices[it].phoneMs > 0 }) ", phone in use" else ""
-    return "$what, ${Format.range(head.run, zone)}$phone"
+    val devices = lanes.indices.filter { j -> (run.first..run.last).any { laneMs[j][it] > 0 } }.joinToString("") { ", ${lanes[it].name} in use" }
+    return "$what, ${Format.range(head.run, zone)}$phone$devices"
 }
+
+/** An icon above each device lane: tap reads that device now, long press says when it was last read. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LaneHeads(lanes: List<DeviceLane>, syncing: Set<Long>, zone: ZoneId, onSync: (DeviceLane) -> Unit) {
+    val context = LocalContext.current
+    Box(Modifier.fillMaxWidth().height(KeyHeight)) {
+        lanes.forEachIndexed { j, lane ->
+            // Centre of the lane, from the right edge: past the phone lane, then one pitch per lane to its right.
+            val fromRight = Gutter + PhoneWidth / 2 + LanePitch * (lanes.size - j)
+            val busy = lane.id in syncing
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .offset(x = -(fromRight - LanePitch / 2))
+                    .width(LanePitch)
+                    .fillMaxHeight()
+                    .combinedClickable(
+                        role = Role.Button,
+                        onClickLabel = "Sync ${lane.name} now",
+                        onLongClick = { Toast.makeText(context, laneStatus(lane, zone), Toast.LENGTH_SHORT).show() },
+                        onClick = { onSync(lane) },
+                    )
+                    .semantics { contentDescription = "${lane.name}: ${laneStatus(lane, zone)}" },
+                contentAlignment = Alignment.Center,
+            ) {
+                DeviceGlyph(lane.icon, if (busy) Ink.Text3 else Ink.Text2, Modifier.graphicsLayer { alpha = if (busy) 0.5f else 1f })
+            }
+        }
+        // The phone lane keeps its place at the right edge.
+        Box(
+            Modifier.align(Alignment.CenterEnd).offset(x = -(Gutter + PhoneWidth / 2 - LanePitch / 2)).width(LanePitch).fillMaxHeight(),
+            contentAlignment = Alignment.Center,
+        ) {
+            DeviceGlyph(null, Ink.Text2)
+        }
+    }
+}
+
+private fun laneStatus(lane: DeviceLane, zone: ZoneId): String =
+    lane.syncedThrough?.let { "synced ${Format.dayTime(it, zone)}" } ?: "not synced yet"
 
 /** When the day began (tap to correct it), how to read the lines, and what the edge mark means. */
 @Composable
-private fun LinesKey(day: DayView, zone: ZoneId, phoneColor: Color, onEditWake: () -> Unit) {
+private fun LinesKey(day: DayView, zone: ZoneId, phoneColor: Color, laneCount: Int, onEditWake: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().height(KeyHeight).padding(start = Gutter + RulerWidth + ColumnGap - 8.dp, end = Gutter),
+        Modifier.fillMaxWidth().height(KeyHeight).padding(
+            start = Gutter + RulerWidth + ColumnGap - 8.dp,
+            // With device lanes, their icons (and the phone's) take the right edge.
+            end = if (laneCount > 0) Gutter + LanePitch * (laneCount + 1) else Gutter,
+        ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Nothing observed yet: no wake-up time to claim.
@@ -858,8 +980,10 @@ private fun LinesKey(day: DayView, zone: ZoneId, phoneColor: Color, onEditWake: 
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text("Phone", style = MaterialTheme.typography.labelSmall, color = Ink.Text3, modifier = Modifier.padding(end = 6.dp))
-        Box(Modifier.width(PhoneWidth).height(10.dp).background(phoneColor))
+        if (laneCount == 0) {
+            Text("Phone", style = MaterialTheme.typography.labelSmall, color = Ink.Text3, modifier = Modifier.padding(end = 6.dp))
+            Box(Modifier.width(PhoneWidth).height(10.dp).background(phoneColor))
+        }
     }
 }
 
@@ -895,7 +1019,14 @@ private fun WakeDialog(day: DayView, zone: ZoneId, onDismiss: () -> Unit, onSet:
 
 /** What a run is and where it came from, pinned above the bottom of the day so nothing below moves. */
 @Composable
-private fun RunDetail(head: Slice, onEdit: (EditTarget) -> Unit, onRetime: () -> Unit, onClose: () -> Unit, modifier: Modifier) {
+private fun RunDetail(
+    head: Slice,
+    lanes: List<DeviceLane>,
+    onEdit: (EditTarget) -> Unit,
+    onRetime: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier,
+) {
     val block = head.block
     val source = when (block?.source) {
         BlockSource.MANUAL -> "Entered by you"
@@ -912,6 +1043,8 @@ private fun RunDetail(head: Slice, onEdit: (EditTarget) -> Unit, onRetime: () ->
             .padding(horizontal = Gutter, vertical = 10.dp)
             .background(Ink.Surface2, RoundedCornerShape(2.dp))
             .border(1.dp, Ink.Outline, RoundedCornerShape(2.dp))
+            // A computer's list can outgrow the space under an unfolded month; the panel scrolls rather than lose its actions.
+            .verticalScroll(rememberScrollState())
             .padding(start = 14.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -924,6 +1057,8 @@ private fun RunDetail(head: Slice, onEdit: (EditTarget) -> Unit, onRetime: () ->
             IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Close details", tint = Ink.Text2) }
         }
         Text("${Format.range(head.run)} · ${Format.duration(head.run.durationMs)}", style = Mono.Small, color = Ink.Text2)
+        // What each computer had in front meanwhile; evidence beside the day, not part of it.
+        lanes.forEach { DeviceUseDetail(it, head.run) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(source, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = Ink.Text2)
             val action = when (block?.source) {

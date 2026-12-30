@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ActivityWatch serves plain HTTP on the owner's computers, at addresses added in the app, so cleartext
+  can't be limited to named hosts. The only other network use, GitHub Releases, is https.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

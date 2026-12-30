@@ -73,7 +73,8 @@ class MigrationTest {
             InstrumentationRegistry.getInstrumentation().targetContext,
             AppDatabase::class.java,
             DB,
-        ).addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6).addCallback(AppDatabase.SeedBuiltins).build()
+        ).addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8)
+            .addCallback(AppDatabase.SeedBuiltins).build()
         kotlinx.coroutines.runBlocking {
             assertEquals(Builtin.CATEGORIES.map { it.id }.toSet(), db.catalog().categories().map { it.id }.toSet())
             assertEquals(Builtin.SUBCATEGORIES.size, db.catalog().subcategories().size)
@@ -115,6 +116,54 @@ class MigrationTest {
         db.query("SELECT startAt, endAt FROM vacations").use { c ->
             c.moveToFirst()
             assertEquals(1000L, c.getLong(0))
+            assertEquals(true, c.isNull(1))
+        }
+        db.close()
+    }
+
+    @Test
+    fun deviceTablesAreAddedAndKeepOneRowPerEvent() {
+        helper.createDatabase(DB, 6).use { db ->
+            db.execSQL("INSERT INTO vacations (startAt, endAt, askedHomeAt) VALUES (1000, 2000, NULL)")
+        }
+        val db = helper.runMigrationsAndValidate(DB, 7, true, AppDatabase.MIGRATION_6_7)
+        db.execSQL(
+            "INSERT INTO devices (name, icon, baseUrl, awDeviceId, hostname, awVersion, position, addedAt) " +
+                "VALUES ('Laptop', 'WINDOWS', 'http://192.168.0.106:5600', 'b703', 'LAPTOP', 'v0.14.4', 0, 1)",
+        )
+        db.execSQL("INSERT INTO device_buckets (deviceId, bucketId, kind, cursor) VALUES (1, 'aw-watcher-afk_LAPTOP', 'AFK', NULL)")
+        db.execSQL("INSERT INTO device_events (deviceId, bucketId, eventId, kind, startAt, endAt, away) VALUES (1, 'aw-watcher-afk_LAPTOP', 9, 'AFK', 0, 60, 0)")
+        db.execSQL("INSERT OR IGNORE INTO device_events (deviceId, bucketId, eventId, kind, startAt, endAt, away) VALUES (1, 'aw-watcher-afk_LAPTOP', 9, 'AFK', 0, 90, 0)")
+        db.query("SELECT COUNT(*), MAX(endAt) FROM device_events").use { c ->
+            c.moveToFirst()
+            assertEquals(1, c.getInt(0))
+            assertEquals(60L, c.getLong(1))
+        }
+        db.query("SELECT COUNT(*) FROM vacations").use { c ->
+            c.moveToFirst()
+            assertEquals(1, c.getInt(0))
+        }
+        db.close()
+    }
+
+    @Test
+    fun windowEventsGainTitlesAndWindowBucketsAreReadAgain() {
+        helper.createDatabase(DB, 7).use { db ->
+            db.execSQL("INSERT INTO device_buckets (deviceId, bucketId, kind, cursor) VALUES (1, 'w', 'WINDOW', 500), (1, 'a', 'AFK', 500)")
+            db.execSQL("INSERT INTO device_events (deviceId, bucketId, eventId, kind, startAt, endAt, app) VALUES (1, 'w', 3, 'WINDOW', 0, 60, 'brave.exe')")
+        }
+        val db = helper.runMigrationsAndValidate(DB, 8, true, AppDatabase.MIGRATION_7_8)
+        db.query("SELECT bucketId, cursor FROM device_buckets ORDER BY bucketId").use { c ->
+            c.moveToFirst()
+            assertEquals("a", c.getString(0))
+            assertEquals(500L, c.getLong(1))
+            c.moveToNext()
+            assertEquals("w", c.getString(0))
+            assertEquals(true, c.isNull(1))
+        }
+        db.query("SELECT app, title FROM device_events").use { c ->
+            c.moveToFirst()
+            assertEquals("brave.exe", c.getString(0))
             assertEquals(true, c.isNull(1))
         }
         db.close()

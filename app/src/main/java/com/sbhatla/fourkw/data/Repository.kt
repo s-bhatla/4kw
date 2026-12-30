@@ -17,6 +17,11 @@ import com.sbhatla.fourkw.domain.SplitSource
 import com.sbhatla.fourkw.domain.StoredTimeline
 import com.sbhatla.fourkw.domain.DayTimeline
 import com.sbhatla.fourkw.domain.DayView
+import com.sbhatla.fourkw.domain.Device
+import com.sbhatla.fourkw.domain.DeviceActivity
+import com.sbhatla.fourkw.domain.DeviceIcon
+import com.sbhatla.fourkw.domain.DeviceLane
+import com.sbhatla.fourkw.domain.DeviceSignal
 import com.sbhatla.fourkw.domain.Fix
 import com.sbhatla.fourkw.domain.GapDetector
 import com.sbhatla.fourkw.domain.GapInfo
@@ -575,6 +580,84 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
         return { addPlace(place) }
     }
 
+    fun observeDevices(): Flow<List<Device>> = db.devices().observeAll().map { list -> list.map { it.toDevice() } }
+
+    suspend fun devices(): List<DeviceEntity> = db.devices().all()
+
+    suspend fun device(id: Long): DeviceEntity? = db.devices().get(id)
+
+    /** Adds a device; when that ActivityWatch is already known (at another address, say), updates it instead. */
+    suspend fun addDevice(name: String, icon: DeviceIcon, baseUrl: String, awDeviceId: String, hostname: String, version: String): Long =
+        db.withTransaction {
+            val existing = db.devices().byAwId(awDeviceId)
+            if (existing != null) {
+                db.devices().update(existing.copy(name = name, icon = icon, baseUrl = baseUrl, hostname = hostname, awVersion = version))
+                existing.id
+            } else {
+                val position = (db.devices().all().maxOfOrNull { it.position } ?: -1) + 1
+                db.devices().insert(
+                    DeviceEntity(
+                        name = name,
+                        icon = icon,
+                        baseUrl = baseUrl,
+                        awDeviceId = awDeviceId,
+                        hostname = hostname,
+                        awVersion = version,
+                        position = position,
+                        addedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
+
+    /** Removes a device and everything read from it. */
+    suspend fun deleteDevice(id: Long) = db.withTransaction {
+        db.devices().deleteEvents(id)
+        db.devices().deleteBuckets(id)
+        db.devices().delete(id)
+    }
+
+    suspend fun deviceBuckets(deviceId: Long): List<DeviceBucketEntity> = db.devices().buckets(deviceId)
+
+    suspend fun addDeviceBuckets(buckets: List<DeviceBucketEntity>) = db.devices().addBuckets(buckets)
+
+    suspend fun setDeviceCursor(deviceId: Long, bucketId: String, cursor: Long) = db.devices().setCursor(deviceId, bucketId, cursor)
+
+    suspend fun markDeviceSynced(id: Long, at: Long) = db.devices().markSynced(id, at)
+
+    suspend fun markDeviceFailed(id: Long, error: String) = db.devices().markFailed(id, error)
+
+    /**
+     * Stores events read from one bucket, merged with earlier copies of the same events, so reading a stretch
+     * again never duplicates anything. Returns the latest start among them, or null when there were none.
+     */
+    suspend fun importDeviceEvents(deviceId: Long, bucketId: String, rows: List<DeviceEventEntity>): Long? {
+        if (rows.isEmpty()) return null
+        return db.withTransaction {
+            val existing = rows.map { it.eventId }.distinct().chunked(SQL_IN_CHUNK)
+                .flatMap { db.devices().events(deviceId, bucketId, it) }
+                .associateBy { it.eventId }
+            val merged = mergeDeviceEvents(existing, rows)
+            db.devices().putEvents(merged)
+            merged.maxOf { it.startAt }
+        }
+    }
+
+    /** Every device's lane over [date]'s reporting day. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeDeviceLanes(date: LocalDate): Flow<List<DeviceLane>> = settings.config.flatMapLatest { config ->
+        val window = ReportingDay.bounds(date, ZoneId.systemDefault(), config.dayStartHour)
+        combine(db.devices().observeAll(), db.devices().observeEventsOverlapping(window.start, window.end)) { devices, events ->
+            val byDevice = events.groupBy { it.deviceId }
+            devices.map { d ->
+                val signals = byDevice[d.id].orEmpty().mapNotNull { it.toSignal() }
+                val active = DeviceActivity.active(signals)
+                val apps = DeviceActivity.apps(signals, active)
+                DeviceLane(d.id, d.name, d.icon, active, apps, DeviceActivity.tints(DeviceActivity.totals(apps)), d.lastSyncAt)
+            }
+        }
+    }.flowOn(Dispatchers.Default)
+
     suspend fun newestPendingGap(): GapInfo? = observePendingGaps().first().firstOrNull()
 
     /** Vacation mode as it stands: on since when, and when the owner came back home while it was on. */
@@ -639,6 +722,9 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
 
         /** How far before a stretch fixes are read to know whether the owner was already away. */
         const val VACATION_LOOKBACK_MS = DAY
+
+        /** Stays under SQLite's 999 bound variables on older Android versions. */
+        const val SQL_IN_CHUNK = 500
     }
 }
 
@@ -673,6 +759,30 @@ private fun Block.toEntity(now: Long) = ActivityEntity(
     source = source,
     label = label.takeIf { it != defaultLabel },
 )
+
+/**
+ * Earlier copies of an event and the one just read become one row covering both: ActivityWatch only ever
+ * extends an event it keeps writing, and a read may clip an event to the range that was asked for.
+ */
+internal fun mergeDeviceEvents(existing: Map<Long, DeviceEventEntity>, incoming: List<DeviceEventEntity>): List<DeviceEventEntity> {
+    val out = LinkedHashMap<Long, DeviceEventEntity>()
+    for (row in incoming) {
+        val prior = out[row.eventId] ?: existing[row.eventId]
+        out[row.eventId] = if (prior == null) {
+            row
+        } else {
+            row.copy(id = prior.id, startAt = minOf(prior.startAt, row.startAt), endAt = maxOf(prior.endAt, row.endAt))
+        }
+    }
+    return out.values.toList()
+}
+
+private fun DeviceEventEntity.toSignal(): DeviceSignal? = when (kind) {
+    DeviceBucketKind.WINDOW -> app?.let { DeviceSignal.Window(Interval(startAt, endAt), it, title) }
+    DeviceBucketKind.AFK -> away?.let { DeviceSignal.Presence(Interval(startAt, endAt), it) }
+}
+
+private fun DeviceEntity.toDevice() = Device(id, name, icon, baseUrl, hostname, awVersion, lastSyncAt, lastError)
 
 private fun PhoneEventEntity.toSignal() = PhoneSignal(at, type)
 

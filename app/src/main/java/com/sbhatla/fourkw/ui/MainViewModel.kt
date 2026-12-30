@@ -10,12 +10,18 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sbhatla.fourkw.app
+import com.sbhatla.fourkw.devices.DeviceSetup
+import com.sbhatla.fourkw.devices.DeviceSync
+import com.sbhatla.fourkw.devices.Probe
 import com.sbhatla.fourkw.domain.Block
 import com.sbhatla.fourkw.domain.CalendarView
 import com.sbhatla.fourkw.domain.Catalog
 import com.sbhatla.fourkw.domain.Category
 import com.sbhatla.fourkw.domain.Config
 import com.sbhatla.fourkw.domain.DayView
+import com.sbhatla.fourkw.domain.Device
+import com.sbhatla.fourkw.domain.DeviceIcon
+import com.sbhatla.fourkw.domain.DeviceLane
 import com.sbhatla.fourkw.domain.GapInfo
 import com.sbhatla.fourkw.domain.Glance
 import com.sbhatla.fourkw.domain.GlanceBounds
@@ -134,6 +140,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flatMapLatest { repository.observeDay(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val deviceLanes: StateFlow<List<DeviceLane>> = selectedDate
+        .flatMapLatest { repository.observeDeviceLanes(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val devices: StateFlow<List<Device>> = repository.observeDevices()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Devices being read right now, for a progress mark on their lane icon. */
+    private val syncingIds = MutableStateFlow<Set<Long>>(emptySet())
+    val syncing: StateFlow<Set<Long>> = syncingIds.asStateFlow()
+
     val calendar: StateFlow<CalendarView?> = repository.observeCalendar()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -201,7 +219,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             Tracking.start(context)
             viewModelScope.launch { UsageSync.sync(context) }
         }
+        viewModelScope.launch { DeviceSync.syncAll(context) }
     }
+
+    /** Reads [id] now; [onDone] gets why it failed, or null. */
+    fun syncDevice(id: Long, onDone: (String?) -> Unit = {}) = viewModelScope.launch {
+        syncingIds.update { it + id }
+        val error = try {
+            DeviceSync.sync(context, id)
+        } finally {
+            syncingIds.update { it - id }
+        }
+        onDone(error)
+    }
+
+    fun probeDevice(address: String, onResult: (Probe) -> Unit) = viewModelScope.launch { onResult(DeviceSync.probe(context, address)) }
+
+    /** Every ActivityWatch this phone can read on its Wi-Fi. */
+    suspend fun search(): List<Probe.Found> = DeviceSync.search(context)
+
+    /** This phone's address on Wi-Fi, which a computer's setup lets in; null off Wi-Fi. */
+    fun phoneIp(): String? = DeviceSetup.phoneAddress(context)?.ip
+
+    /** Saves the device found by a probe and reads it straight away. */
+    fun addDevice(found: Probe.Found, name: String, icon: DeviceIcon) = viewModelScope.launch {
+        val id = repository.addDevice(name, icon, found.baseUrl, found.info.deviceId, found.info.hostname, found.info.version)
+        syncDevice(id)
+    }
+
+    fun deleteDevice(id: Long) = viewModelScope.launch { repository.deleteDevice(id) }
 
     fun refreshPermissions() {
         permissionState.value = PermissionState.read(context)

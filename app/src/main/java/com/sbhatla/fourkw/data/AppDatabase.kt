@@ -8,6 +8,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Update
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.sbhatla.fourkw.domain.Builtin
@@ -227,6 +228,62 @@ interface VacationDao {
     suspend fun markAskedHome(id: Long, at: Long)
 }
 
+@Dao
+interface DeviceDao {
+    @Query("SELECT * FROM devices ORDER BY position, id")
+    fun observeAll(): Flow<List<DeviceEntity>>
+
+    @Query("SELECT * FROM devices ORDER BY position, id")
+    suspend fun all(): List<DeviceEntity>
+
+    @Query("SELECT * FROM devices WHERE id = :id")
+    suspend fun get(id: Long): DeviceEntity?
+
+    @Query("SELECT * FROM devices WHERE awDeviceId = :awDeviceId")
+    suspend fun byAwId(awDeviceId: String): DeviceEntity?
+
+    @Insert
+    suspend fun insert(device: DeviceEntity): Long
+
+    @Update
+    suspend fun update(device: DeviceEntity)
+
+    @Query("DELETE FROM devices WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("UPDATE devices SET lastSyncAt = :at, lastError = NULL WHERE id = :id")
+    suspend fun markSynced(id: Long, at: Long)
+
+    @Query("UPDATE devices SET lastError = :error WHERE id = :id")
+    suspend fun markFailed(id: Long, error: String)
+
+    @Query("SELECT * FROM device_buckets WHERE deviceId = :deviceId")
+    suspend fun buckets(deviceId: Long): List<DeviceBucketEntity>
+
+    /** Buckets already known keep their cursor. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addBuckets(buckets: List<DeviceBucketEntity>)
+
+    @Query("UPDATE device_buckets SET cursor = :cursor WHERE deviceId = :deviceId AND bucketId = :bucketId")
+    suspend fun setCursor(deviceId: Long, bucketId: String, cursor: Long)
+
+    @Query("DELETE FROM device_buckets WHERE deviceId = :deviceId")
+    suspend fun deleteBuckets(deviceId: Long)
+
+    @Query("SELECT * FROM device_events WHERE deviceId = :deviceId AND bucketId = :bucketId AND eventId IN (:eventIds)")
+    suspend fun events(deviceId: Long, bucketId: String, eventIds: List<Long>): List<DeviceEventEntity>
+
+    /** Rows carrying an existing id replace it; the rest are new. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putEvents(events: List<DeviceEventEntity>)
+
+    @Query("SELECT * FROM device_events WHERE startAt < :to AND endAt > :from ORDER BY startAt")
+    fun observeEventsOverlapping(from: Long, to: Long): Flow<List<DeviceEventEntity>>
+
+    @Query("DELETE FROM device_events WHERE deviceId = :deviceId")
+    suspend fun deleteEvents(deviceId: Long)
+}
+
 @Database(
     entities = [
         PhoneEventEntity::class,
@@ -240,8 +297,11 @@ interface VacationDao {
         WakeTimeEntity::class,
         StoredDayEntity::class,
         VacationEntity::class,
+        DeviceEntity::class,
+        DeviceBucketEntity::class,
+        DeviceEventEntity::class,
     ],
-    version = 6,
+    version = 8,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -255,11 +315,12 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun wakeTimes(): WakeTimeDao
     abstract fun storedDays(): StoredDayDao
     abstract fun vacations(): VacationDao
+    abstract fun devices(): DeviceDao
 
     companion object {
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "4kw.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                 .addCallback(SeedBuiltins)
                 .build()
 
@@ -362,6 +423,40 @@ abstract class AppDatabase : RoomDatabase() {
                     "CREATE TABLE IF NOT EXISTS `vacations` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `startAt` INTEGER NOT NULL, " +
                         "`endAt` INTEGER, `askedHomeAt` INTEGER)",
                 )
+            }
+        }
+
+        /** Computers running ActivityWatch, the buckets read from them, and their events, for the device lanes. */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `devices` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, " +
+                        "`icon` TEXT NOT NULL, `baseUrl` TEXT NOT NULL, `awDeviceId` TEXT NOT NULL, `hostname` TEXT NOT NULL, " +
+                        "`awVersion` TEXT NOT NULL, `position` INTEGER NOT NULL, `addedAt` INTEGER NOT NULL, `lastSyncAt` INTEGER, `lastError` TEXT)",
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_devices_awDeviceId` ON `devices` (`awDeviceId`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `device_buckets` (`deviceId` INTEGER NOT NULL, `bucketId` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                        "`cursor` INTEGER, PRIMARY KEY(`deviceId`, `bucketId`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `device_events` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `deviceId` INTEGER NOT NULL, " +
+                        "`bucketId` TEXT NOT NULL, `eventId` INTEGER NOT NULL, `kind` TEXT NOT NULL, `startAt` INTEGER NOT NULL, " +
+                        "`endAt` INTEGER NOT NULL, `app` TEXT, `away` INTEGER)",
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_device_events_deviceId_bucketId_eventId` ON `device_events` (`deviceId`, `bucketId`, `eventId`)",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_device_events_startAt` ON `device_events` (`startAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_device_events_endAt` ON `device_events` (`endAt`)")
+            }
+        }
+
+        /** Browser tab titles; window buckets are read again from the start so events already stored gain theirs. */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `device_events` ADD COLUMN `title` TEXT")
+                db.execSQL("UPDATE `device_buckets` SET `cursor` = NULL WHERE `kind` = 'WINDOW'")
             }
         }
     }

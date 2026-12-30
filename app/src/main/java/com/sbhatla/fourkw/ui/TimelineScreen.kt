@@ -1,5 +1,6 @@
 package com.sbhatla.fourkw.ui
 
+import android.widget.Toast
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -98,6 +100,9 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
     val catalog by viewModel.catalog.collectAsStateWithLifecycle()
     val vacation by viewModel.vacation.collectAsStateWithLifecycle()
     val focus by viewModel.timelineFocus.collectAsStateWithLifecycle()
+    val lanes by viewModel.deviceLanes.collectAsStateWithLifecycle()
+    val syncing by viewModel.syncing.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var weekMode by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     var answering by remember { mutableStateOf<GapInfo?>(null) }
@@ -177,6 +182,13 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             day = current,
             wholeDay = config.showWholeDay,
             phoneColor = catalog.category(Builtin.SCREEN).color,
+            lanes = lanes,
+            syncing = syncing,
+            onSyncDevice = { lane ->
+                viewModel.syncDevice(lane.id) { error ->
+                    Toast.makeText(context, error?.let { "${lane.name}: $it" } ?: "${lane.name} synced", Toast.LENGTH_SHORT).show()
+                }
+            },
             onAnswer = { answering = it },
             onEdit = { editing = it },
             onAdjust = { target, to -> target.block?.let { viewModel.adjust(target.interval, to, it) } },

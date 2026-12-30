@@ -5,6 +5,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.sbhatla.fourkw.domain.BlockSource
+import com.sbhatla.fourkw.domain.DeviceIcon
 import com.sbhatla.fourkw.domain.PhoneEventType
 import com.sbhatla.fourkw.domain.PlaceKind
 
@@ -116,6 +117,65 @@ data class VacationEntity(
     val endAt: Long?,
     /** The arrival home the owner was last asked about, so each return is asked about once. */
     val askedHomeAt: Long? = null,
+)
+
+/** A computer running ActivityWatch, read over the local network; [position] orders its lane. */
+@Entity(tableName = "devices", indices = [Index(value = ["awDeviceId"], unique = true)])
+data class DeviceEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val icon: DeviceIcon,
+    /** e.g. http://192.168.0.106:5600 */
+    val baseUrl: String,
+    /** ActivityWatch's own id for its installation: the same computer at a new address is the same device. */
+    val awDeviceId: String,
+    val hostname: String,
+    val awVersion: String,
+    val position: Int,
+    val addedAt: Long,
+    /** The last read that finished: everything up to it has been read. */
+    val lastSyncAt: Long? = null,
+    /** Why the last attempt failed; null once one succeeds. */
+    val lastError: String? = null,
+)
+
+enum class DeviceBucketKind { WINDOW, AFK }
+
+/** One ActivityWatch bucket read from a device; the next read starts at [cursor]. */
+@Entity(tableName = "device_buckets", primaryKeys = ["deviceId", "bucketId"])
+data class DeviceBucketEntity(
+    val deviceId: Long,
+    val bucketId: String,
+    val kind: DeviceBucketKind,
+    val cursor: Long?,
+)
+
+/**
+ * One ActivityWatch event as last read. ActivityWatch keeps extending its newest event under the same id,
+ * so a re-read replaces the row with the union of both copies. Only browser tab titles are stored.
+ */
+@Entity(
+    tableName = "device_events",
+    indices = [
+        Index(value = ["deviceId", "bucketId", "eventId"], unique = true),
+        Index("startAt"),
+        Index("endAt"),
+    ],
+)
+data class DeviceEventEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val deviceId: Long,
+    val bucketId: String,
+    val eventId: Long,
+    val kind: DeviceBucketKind,
+    val startAt: Long,
+    val endAt: Long,
+    /** The window's app, for WINDOW events. */
+    val app: String? = null,
+    /** The tab's title when the app is a browser; other windows' titles are never stored. */
+    val title: String? = null,
+    /** Away from the keyboard, for AFK events. */
+    val away: Boolean? = null,
 )
 
 enum class GapStatus { PENDING, FILLED, DISMISSED }

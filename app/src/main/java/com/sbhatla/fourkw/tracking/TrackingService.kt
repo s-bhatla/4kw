@@ -12,6 +12,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.sbhatla.fourkw.app
+import com.sbhatla.fourkw.devices.DeviceSync
 import com.sbhatla.fourkw.domain.PhoneEventType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,9 @@ class TrackingService : Service() {
     /** Serialized so events are written and evaluated in arrival order. */
     @OptIn(ExperimentalCoroutinesApi::class)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+
+    /** Reading devices over the network; kept apart so a slow computer never holds up recording phone events. */
+    private val network = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Broadcasts arrive on the main thread; the lock-screen check runs there too, so this state needs no locking. */
     private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -84,6 +88,12 @@ class TrackingService : Service() {
         val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
         if (interactive && !locked) onUnlocked(now) else if (interactive) watchForUnlock()
         syncUsage()
+        network.launch {
+            while (true) {
+                DeviceSync.syncAll(this@TrackingService)
+                delay(DeviceSync.PERIOD_MS)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -92,6 +102,7 @@ class TrackingService : Service() {
         unregisterReceiver(receiver)
         main.cancel()
         scope.cancel()
+        network.cancel()
         super.onDestroy()
     }
 
