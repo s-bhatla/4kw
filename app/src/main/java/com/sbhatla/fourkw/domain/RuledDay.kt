@@ -27,7 +27,7 @@ data class Slice(
 )
 
 object RuledDay {
-    const val SLICE_MS: Long = 15 * MINUTE
+    const val SLICE_MS: Long = 10 * MINUTE
 
     /** Waking hours, or everything observed when [wholeDay]. */
     fun shown(day: DayView, wholeDay: Boolean): Interval =
@@ -43,7 +43,7 @@ object RuledDay {
         data class Raw(val interval: Interval, val kind: SliceKind, val block: Block?, val gap: GapInfo?, val phoneMs: Long)
 
         val raws = (first..last).map { i ->
-            // The first line starts when the shown part does, not at its quarter-hour boundary.
+            // The first line starts when the shown part does, not at its line boundary.
             val slice = Interval(maxOf(origin + i * SLICE_MS, shown.start), minOf(origin + (i + 1) * SLICE_MS, shown.end))
             val block = day.life.maxByOrNull { it.interval.intersect(slice)?.durationMs ?: 0 }
                 ?.takeIf { (it.interval.intersect(slice)?.durationMs ?: 0) * 2 >= slice.durationMs }

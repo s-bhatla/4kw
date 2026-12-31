@@ -90,6 +90,8 @@ components:
     padding: "3dp 5dp"
   share-ring:
     size: "72dp"
+  folded-day-strip:
+    height: "64dp"
   bottom-sheet:
     backgroundColor: "{colors.surface-2}"
     padding: "0 20dp 24dp"
@@ -101,7 +103,7 @@ components:
 
 **Creative North Star: "A month of colour that folds into the day"**
 
-4kw is a dark, quiet instrument for looking back at where waking time went. A black-grey ground carries a month grid of solid colour cells; scrolling into the day folds the month down to the current week, and the day reads as ruled lines, one per 15 minutes, against a ruler axis. Colour is information, never decoration: it belongs to the categories (twelve built in, more as the owner adds them), plus a single red for questions the owner still has to answer.
+4kw is a dark, quiet instrument for looking back at where waking time went. A black-grey ground carries a month grid of solid colour cells; scrolling into the day folds the month and the day header away into a compact day strip, and the day reads as ruled lines, one per 10 minutes, against a ruler axis, with each computer's use in a lane beside it. Colour is information, never decoration: it belongs to the categories (twelve built in, more as the owner adds them), plus a single red for questions the owner still has to answer.
 
 The system is measured rather than charted. Numbers, times, dates and codes speak in Martian Mono; every word speaks in Roboto Flex. Selection is a precise set of corner brackets, not a fill or a glow. Structure comes from rules, hairlines and spacing, not from cards. Standard Material 3 navigation and controls sit around this custom core, themed into the same ink.
 
@@ -111,7 +113,7 @@ The system is measured rather than charted. Numbers, times, dates and codes spea
 - Two voices: Roboto Flex for words, Martian Mono for measurements.
 - Corner brackets as the one selection mark.
 - Flat; depth by tone only.
-- The month folds into the week as the day scrolls.
+- The month folds away into a compact day strip as the day scrolls.
 
 ## Colors
 
@@ -133,8 +135,8 @@ Each category has one colour, identical in the month cells, the ruled lines, the
 - **Surface 1** (surface-1): not-collected days in the month grid, the run detail panel.
 - **Surface 2** (surface-2): bottom sheets, M3 `surfaceContainer`.
 - **Surface 3** (surface-3): M3 primary/secondary containers (selected chips, nav indicator).
-- **Outline** (outline): the day-code tag border, hour ticks, M3 `outline`.
-- **Hairline** (hairline): 1dp dividers, future-day outlines, the ring track, the ruler edge and quarter ticks, out-of-month dates.
+- **Outline** (outline): the day-code tag border, hour and half-hour ticks, M3 `outline`.
+- **Hairline** (hairline): 1dp dividers, future-day outlines, the ring track, the ruler edge and 10-minute ticks, computer lane spines and not-synced lane bars, out-of-month dates.
 - **Text 2** (text-2): secondary labels, run labels, legend names.
 - **Text 3** (text-3): the quietest text that still clears 4.5:1 on ground and Surface 1; weekday letters, captions, major ruler ticks.
 - **Unknown Grey** (unknown): observed but unexplained time, always drawn as minute dashes or as a dashed outline swatch, never as a solid fill in the timeline.
@@ -156,7 +158,7 @@ Each category has one colour, identical in the month cells, the ruled lines, the
 **Character:** A humanist sans for language beside a slightly technical mono for measurement; the split tells the reader which marks are counted.
 
 ### Hierarchy
-- **Mono Display** (mono-display): the day's date, or the week code in week mode.
+- **Mono Display** (mono-display): the day's date, or the week code in week mode; at 28sp in the folded day strip.
 - **Mono Label** (mono-label): leading numbers in headers.
 - **Mono Figure** (mono-figure): ring total and legend percentages.
 - **Mono Small** (mono-small): time ranges beside run labels, sheet ranges, the day-code tag.
@@ -170,9 +172,9 @@ Each category has one colour, identical in the month cells, the ruled lines, the
 
 ## Layout
 
-A single scrolling column. The month header (56dp app bar row) and a Sunday-first 7-column grid of 38dp cells with 2dp gaps lead; a 16dp gutter holds both edges. Below the day header (date, 72dp ring, legend) the ruled day runs: a 28dp ruler, an 8dp column gap, a 152dp label column, the line field, and a 4dp Phone column at the right edge. Each line occupies a 14dp row. Density is high and even; spacing steps are small (2, 3, 4, 6, 8, 10, 12, 14, 16, 20, 24dp). Touch targets keep a 48dp minimum height even when the visible mark is smaller.
+A single scrolling column. The month header (56dp app bar row) and a Sunday-first 7-column grid of 38dp cells with 2dp gaps lead; a 16dp gutter holds both edges. Below the day header (date, 72dp ring, legend) the ruled day runs: a 28dp ruler, 48dp of lines, a 100dp label column, the computer lanes sharing what is left, and a 4dp Phone column at the right edge, 8dp between each. Each line is 10 minutes on a 14dp row, so an hour is 84dp. Density is high and even; spacing steps are small (2, 3, 4, 6, 8, 10, 12, 14, 16, 20, 24dp). Touch targets keep a 48dp minimum height even when the visible mark is smaller.
 
-**Motion: the fold.** Scrolling the day collapses the month grid toward one 38dp row (the selected week), driven by the scroll itself; the fold toggle animates the same height. Glance's ring reflows its wedges when a row is checked or unchecked, and its split arc appears when a category opens, both in the fold's 220ms FastOutSlowIn. Nothing else animates beyond M3 defaults and pager scrolling.
+**Motion: the fold.** Scrolling into the day folds the month bar, the grid, the DAY/WEEK switch and the day header away while the 64dp day strip folds in, as one 220ms FastOutSlowIn animation (the scroll only triggers it). Pulling down at the top of the day, or either chevron, brings the month back. The vacation line stays. Glance's ring reflows its wedges when a row is checked or unchecked, and its split arc appears when a category opens, both in the fold's 220ms FastOutSlowIn. Nothing else animates beyond M3 defaults and pager scrolling.
 
 ## Elevation & Depth
 
@@ -180,7 +182,7 @@ Flat. No shadows are authored; depth is the tonal step from ground to Surface 1/
 
 ## Shapes
 
-Marks are near-square: 2dp corners on month cells, the run detail panel and the day-code tag. Ruled lines are 3dp strokes with round caps; unknown and pending lines are rows of 15 short 2dp dashes, one per minute, each covering 60% of its minute. Selection brackets are square-capped 1.5dp L-ticks, 7dp long (5dp on the ring/list toggle), outset 3–5dp from the element. The ring is a 9dp stroke with small gaps between segments. M3 components (nav bar, chips, sheets, switches) keep their standard shapes. Colour dots are circles.
+Marks are near-square: 2dp corners on month cells, the run detail panel and the day-code tag. Ruled lines are 3dp strokes with round caps; unknown and pending lines are rows of 10 short 2dp dashes, one per minute, each covering 60% of its minute. Computer bars are 4dp tall with 1dp corners. Selection brackets are square-capped 1.5dp L-ticks, 7dp long (5dp on the ring/list toggle), outset 3–5dp from the element. The ring is a 9dp stroke with small gaps between segments. M3 components (nav bar, chips, sheets, switches) keep their standard shapes. Colour dots are circles.
 
 ## Components
 
@@ -196,18 +198,22 @@ Marks are near-square: 2dp corners on month cells, the run detail panel and the 
 
 ### Ruled day (signature)
 - Shows the waking hours: from waking up (the end of the morning's sleep, else the first unlock) to falling asleep. Sleep is recorded but not drawn; "Show the whole day" in Settings brings back the full 04:00–04:00 day.
-- A 40dp key row above the lines: "Woke" in Text 2 and the time in mono-small (Bright Ink once the owner has corrected it; "—" while nothing has been observed) with a 12dp edit icon, the whole group one touch target that opens a time-input dialog with "Use the first unlock" to undo; then the line legend and the Phone swatch.
-- One line per 15 minutes on a 14dp pitch; category lines 3dp solid, in the subcategory's shade when one is set; unknown lines are 15 short grey dashes (one per minute); pending lines are 15 red dashes.
-- Ruler axis ticks: 9dp major (Text 3), 6dp hour (Outline), 3dp quarter (Hairline); every hour numbered in mono-tiny.
-- Run labels appear at changes in Text 2 (red when pending), followed by a compact mono-small range: "21:45–22:10", or in 12-hour time "9:45–10:10p" and "11:30a–12:15p", so both ends always fit.
+- A 40dp key row above the lines: "Woke" in Text 2 and the time in mono-small (Bright Ink once the owner has corrected it; "—" while nothing has been observed) with a 12dp edit icon, the whole group one touch target that opens a time-input dialog with "Use the first unlock" to undo. Without computers, then the line legend and the Phone swatch; with computers, each computer's line icon and name head its lane and the phone's icon sits over its marks.
+- One line per 10 minutes on a 14dp pitch, 48dp wide on every screen (4.8dp a minute); category lines 3dp solid, in the subcategory's shade when one is set; unknown lines are 10 short grey dashes (one per minute); pending lines are 10 red dashes.
+- Ruler axis ticks: 9dp every two hours (Text 3), 6dp hour and 4.5dp half hour (Outline), 3dp per line (Hairline); every hour numbered in mono-tiny.
+- Run labels appear at changes in a 100dp column, in Text 2 (red when pending): the name on the run's first line and its compact mono-small range on the next when the run spans two lines or more ("21:45–22:10", or in 12-hour time "9:45–10:10p" and "11:30a–12:15p"); a one-line run puts both on one line, cut with an ellipsis.
 - Phone edge marks in category-screen, proportional height, minimum 3dp.
-- Device lanes (up to 4 computers): a 4dp column per computer on an 18dp pitch, left of the Phone column, each under its line icon in the key row (tap syncs, long press says when it last synced). A lane's mark per line is proportional to the time someone was at the computer, in the tint of the app most in front. After its last sync a lane is filled in Hairline: not synced yet, never time away.
+- Computer lanes (up to 4) share the width between the labels and the Phone column, 8dp apart. Each has a Hairline spine at its start and, per line, a bar 30dp long at a whole line of use (3dp a minute), in the tint of the app most in front. The app's name follows the bar in labelSmall, in the same tint, where the app changes or comes back after 30 minutes idle, never on the NOW line. A lane narrower than 70dp (three or more computers on a 412dp screen) keeps only its bars. Its head in the key row: tap syncs, long press says when it last synced. After its last sync a lane shows Hairline bars: not synced yet, never time away.
 - Computer detail in the run detail panel, one per computer used during the stretch, under a hairline: line icon, name, "in use" and its duration; a 10dp strip across the stretch with each app's time in its tint, hour ticks, and the stretch's ends in mono-tiny; then the stretch's apps in order as rows (mono-small range, 6dp tint dot, browser tab title or app name in bodySmall with the app after a title in Text 3, duration), five shown before "Show all". The panel scrolls when it doesn't fit.
 - Now line: 1dp Bright Ink rule with a "NOW" mono-tiny stamp; a run label the stamp would cover moves just below it.
+- Selection brackets hug the 48dp lines.
 - Selecting a run brackets only its outer corners and opens the run detail panel (Surface 1, hairline border, 2dp corners) inline.
 
 ### Ring and legend
 - 72dp ring, 9dp stroke on a hairline track, segments per category, total in mono-figure at centre. Legend: swatch, Text 2 name, mono-figure percent; one column for up to six entries so names stay whole, two columns for seven or eight (anything smaller folds into "Rest"). Unknown's swatch is an 8dp dashed outline in Text 3.
+
+### Folded day strip
+- While the month is folded away, a 64dp row with a hairline under it: the date in mono-display at 28sp; the day code in mono-small Text 2 over "Awake" and the duration; the waking shares as one 6dp bar (2dp gaps, unknown as 2dp minute dashes) over the largest three as swatch, labelSmall name and mono-figure percent; then a chevron that brings the month back. In week mode it shows the week code at 20sp and the week's dates. A legend entry that no longer has room for its swatch, a few letters and its figure is left out; a name is cut before its figure ever is.
 
 ### Glance (signature)
 - The Glance tab: DAY · WEEK · MONTH · YEAR · RANGE in the bracket-tab style, a period row (`‹ [W52] DEC 20 – 26 ›`, the label opens a picker sheet built on the month grid), then a 168dp ring (26dp stroke, 1.6° gaps, percentages in ground ink on wedges of 8% and more, unknown as radial minute ticks) beside Awake / Per day / Observed.

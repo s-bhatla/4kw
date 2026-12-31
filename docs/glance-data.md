@@ -447,7 +447,7 @@ Each observable day of the period becomes one `DayView` from `DayTimeline.build`
 
 Why this rule:
 
-- It is the Timeline's own notion of "one stretch". `RuledDay.sameRun` (`domain/RuledDay.kt:62-64`) joins consecutive lines into one run exactly when category, subcategory, label and source are equal. An instance tapped in Glance is therefore what the owner will find as one stretch in the Timeline (at exact boundaries rather than 15-minute lines).
+- It is the Timeline's own notion of "one stretch". `RuledDay.sameRun` (`domain/RuledDay.kt:62-64`) joins consecutive lines into one run exactly when category, subcategory, label and source are equal. An instance tapped in Glance is therefore what the owner will find as one stretch in the Timeline (at exact boundaries rather than 10-minute lines).
 - Every instance has exactly one `source` and one `label`. Merging across different sources or labels (for example, a Gym place visit touching a manual Gym entry with a note) would mean inventing a representative source and dropping a name, which would describe something that was never recorded.
 - Merging is still needed, because the stored timeline can hold touching entries that are the same thing. `cutAway` (`data/Repository.kt:388-393`) splits an entry around an edit. Repainting the middle with the same category and no note leaves three touching pieces that the Timeline shows as one run.
 

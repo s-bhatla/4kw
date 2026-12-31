@@ -41,25 +41,28 @@ class RuledDayTest {
     private fun slicesOf(view: DayView) = RuledDay.slices(view, RuledDay.shown(view, wholeDay = true))
 
     @Test
-    fun `each line takes the category that holds most of its quarter hour, and labels carry exact times`() {
+    fun `each line takes the category that holds most of its ten minutes, and labels carry exact times`() {
         val view = day(
             now = at(19),
             life = listOf(
-                block(at(4), at(17, 35), Cat.WORK),
-                block(at(17, 35), at(18, 50), Cat.HEALTH, "Gym", BlockSource.LOCATION),
+                block(at(4), at(17, 34), Cat.WORK),
+                block(at(17, 34), at(18, 50), Cat.HEALTH, "Gym", BlockSource.LOCATION),
                 block(at(18, 50), at(19), Cat.MEALS),
             ),
         )
         val slices = slicesOf(view)
-        assertEquals(60, slices.size)
-        // 17:30–17:45 is 5 min work, 10 min gym: gym wins the line.
+        assertEquals(90, slices.size)
+        // 17:30–17:40 is 4 min work, 6 min gym: gym wins the line.
         val line1730 = slices.first { it.interval.start == at(17, 30) }
         assertEquals(Cat.HEALTH, line1730.category)
         assertTrue(line1730.runStart)
         // The run's label shows the block's real start, not the rounded line.
-        assertEquals(Interval(at(17, 35), at(18, 50)), line1730.run)
+        assertEquals(Interval(at(17, 34), at(18, 50)), line1730.run)
         val runLines = slices.filter { it.runId == line1730.runId }
-        assertEquals(listOf(at(17, 30), at(17, 45), at(18), at(18, 15), at(18, 30)), runLines.map { it.interval.start })
+        assertEquals(
+            listOf(at(17, 30), at(17, 40), at(17, 50), at(18), at(18, 10), at(18, 20), at(18, 30), at(18, 40)),
+            runLines.map { it.interval.start },
+        )
         assertTrue(runLines.last().runEnd)
     }
 
@@ -68,26 +71,26 @@ class RuledDayTest {
         val view = day(
             now = at(20),
             life = listOf(block(at(4), at(18), Cat.WORK)),
-            gaps = listOf(GapInfo(7, Interval(at(18, 45), at(19, 30)))),
+            gaps = listOf(GapInfo(7, Interval(at(18, 50), at(19, 30)))),
         )
         val slices = slicesOf(view)
         assertEquals(SliceKind.UNKNOWN, slices.first { it.interval.start == at(18) }.kind)
         val pending = slices.filter { it.kind == SliceKind.PENDING }
-        assertEquals(listOf(at(18, 45), at(19), at(19, 15)), pending.map { it.interval.start })
-        assertEquals(Interval(at(18, 45), at(19, 30)), pending.first().run)
+        assertEquals(listOf(at(18, 50), at(19), at(19, 10), at(19, 20)), pending.map { it.interval.start })
+        assertEquals(Interval(at(18, 50), at(19, 30)), pending.first().run)
         assertEquals(7L, pending.first().gap!!.id)
     }
 
     @Test
     fun `today ends at now with a partial line and an ongoing run`() {
         val view = day(
-            now = at(21, 40),
-            life = listOf(block(at(4), at(19, 30), Cat.WORK), block(at(19, 30), at(21, 40), Cat.SOCIAL, source = BlockSource.LOCATION)),
+            now = at(21, 45),
+            life = listOf(block(at(4), at(19, 30), Cat.WORK), block(at(19, 30), at(21, 45), Cat.SOCIAL, source = BlockSource.LOCATION)),
             phone = listOf(Interval(at(21), at(21, 10))),
         )
         val slices = slicesOf(view)
         val last = slices.last()
-        assertEquals(Interval(at(21, 30), at(21, 40)), last.interval)
+        assertEquals(Interval(at(21, 40), at(21, 45)), last.interval)
         assertTrue(last.ongoing)
         assertFalse(slices.first().ongoing)
         assertEquals(10 * MINUTE, slices.first { it.interval.start == at(21) }.phoneMs)
@@ -98,7 +101,7 @@ class RuledDayTest {
         val window = ReportingDay.bounds(date, zone, 4)
         val view = view(window, at(16, 1), at(16, 49))
         val slices = slicesOf(view)
-        assertEquals(Interval(at(16, 1), at(16, 15)), slices.first().interval)
+        assertEquals(Interval(at(16, 1), at(16, 10)), slices.first().interval)
         assertEquals(Interval(at(16, 1), at(16, 49)), slices.first().run)
     }
 

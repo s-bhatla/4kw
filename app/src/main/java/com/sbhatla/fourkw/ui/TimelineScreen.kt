@@ -24,6 +24,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
@@ -42,6 +43,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -58,9 +61,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sbhatla.fourkw.domain.Block
 import com.sbhatla.fourkw.domain.BlockSource
@@ -109,8 +114,8 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
 
     val firstDayOfWeek = remember { WeekFields.of(Locale.getDefault()).firstDayOfWeek }
 
-    // The month folds to its selected week as one short animation, never tracking the finger:
-    // scrolling the day only flips this flag, so a scroll never re-lays-out the screen.
+    // The month and the day header fold away as one short animation, never tracking the finger, leaving the
+    // compact day strip: scrolling the day only flips this flag, so a scroll never re-lays-out the screen.
     var folded by rememberSaveable { mutableStateOf(false) }
     val foldProgress = animateFloatAsState(if (folded) 1f else 0f, tween(220, easing = FastOutSlowInEasing), label = "fold")
     val foldAfterPx = with(LocalDensity.current) { 48.dp.toPx() }
@@ -176,8 +181,12 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             },
         )
         val current = day ?: return@Column
-        ScaleSwitch(weekMode, onChange = { weekMode = it })
-        ShareHeader(current, cal, catalog, weekMode, firstDayOfWeek)
+        val shares = remember(current, cal, weekMode) { shares(current, cal, weekMode, firstDayOfWeek) }
+        Column(Modifier.foldAway({ foldProgress.value })) {
+            ScaleSwitch(weekMode, onChange = { weekMode = it })
+            ShareHeader(current, shares, weekMode, firstDayOfWeek, catalog)
+        }
+        FoldedDayStrip(current, shares, weekMode, firstDayOfWeek, fold = { foldProgress.value }, onUnfold = { folded = false })
         RuledDayView(
             day = current,
             wholeDay = config.showWholeDay,
@@ -265,7 +274,10 @@ private fun MonthHeader(
     val shownMonth = cal.months.getOrElse(pager.currentPage) { selectedMonth }
     val shownRows = remember(shownMonth) { monthRows(shownMonth, firstDayOfWeek) }
 
-    Row(Modifier.fillMaxWidth().height(56.dp).padding(start = Gutter, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().foldAway(fold).height(56.dp).padding(start = Gutter, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(
             DateTimeFormatter.ofPattern("MMMM yyyy").format(shownMonth).uppercase(Locale.getDefault()),
             style = Mono.Label,
@@ -289,26 +301,17 @@ private fun MonthHeader(
             )
         }
     }
+    // Vacation status belongs to the whole screen, so it stays when the month folds away.
     belowBar()
-    WeekdayHeader(firstDayOfWeek, Modifier.padding(horizontal = Gutter).padding(bottom = 4.dp))
-    val fullHeight = gridHeight(shownRows.size) + 6.dp
-    val foldedHeight = CellHeight + 6.dp
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .clipToBounds()
-            // The pager is always measured at full height; only the reported height animates.
-            .layout { measurable, constraints ->
-                val full = fullHeight.roundToPx()
-                val placeable = measurable.measure(constraints.copy(minHeight = full, maxHeight = full))
-                val height = (full + (foldedHeight.roundToPx() - full) * fold()).roundToInt()
-                layout(placeable.width, height) { placeable.place(0, 0) }
-            },
-    ) {
-        HorizontalPager(state = pager, userScrollEnabled = !folded, modifier = Modifier.fillMaxWidth().height(fullHeight)) { page ->
+    Column(Modifier.fillMaxWidth().foldAway(fold)) {
+        WeekdayHeader(firstDayOfWeek, Modifier.padding(horizontal = Gutter).padding(bottom = 4.dp))
+        HorizontalPager(
+            state = pager,
+            userScrollEnabled = !folded,
+            modifier = Modifier.fillMaxWidth().height(gridHeight(shownRows.size) + 6.dp),
+        ) { page ->
             val month = cal.months[page]
             val rows = remember(month) { monthRows(month, firstDayOfWeek) }
-            val foldRow = rows.indexOfFirst { selected in it }.takeIf { it >= 0 && month == selectedMonth } ?: 0
             Box(Modifier.fillMaxSize().padding(horizontal = Gutter).padding(top = 3.dp)) {
                 MonthGrid(
                     month = month,
@@ -317,10 +320,130 @@ private fun MonthHeader(
                     selected = selected,
                     onSelect = onSelect,
                     selectWeek = weekMode,
-                    modifier = Modifier.graphicsLayer { translationY = -RowPitch.toPx() * foldRow * fold() },
                 )
             }
         }
+    }
+}
+
+/**
+ * Folds content away as [fold] runs 0 to 1 (or brings it in, with [appear]). The content is measured
+ * whole and clipped to its share of that height, so nothing inside reflows while it moves; [fold] is
+ * read only in layout and draw, so the animation never recomposes. Where the screen is too short for it,
+ * the content stays pinned to the top and its bottom is cut off.
+ */
+private fun Modifier.foldAway(fold: () -> Float, appear: Boolean = false): Modifier = this
+    .clipToBounds()
+    .layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+        val shown = if (appear) fold() else 1f - fold()
+        val height = (placeable.height * shown).roundToInt().coerceAtMost(constraints.maxHeight)
+        layout(placeable.width, height) { placeable.placeRelative(0, 0) }
+    }
+    .graphicsLayer { alpha = if (appear) fold() else 1f - fold() }
+
+/**
+ * The day while the month is folded away: the date, the day code and time awake, the waking shares as one
+ * bar with the largest three named, and the way back to the month.
+ */
+@Composable
+private fun FoldedDayStrip(
+    day: DayView,
+    shares: List<Pair<Category?, Long>>,
+    weekMode: Boolean,
+    firstDayOfWeek: java.time.DayOfWeek,
+    fold: () -> Float,
+    onUnfold: () -> Unit,
+) {
+    val wakingMs = shares.sumOf { it.second }
+    Column(Modifier.fillMaxWidth().foldAway(fold, appear = true)) {
+        Row(Modifier.fillMaxWidth().height(64.dp).padding(start = Gutter, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            // A week code is three times the width of a date, so it steps down to keep room for the shares.
+            val titleSize = if (weekMode) 20.sp else 28.sp
+            Text(headerTitle(day, weekMode), style = Mono.Display.copy(fontSize = titleSize, lineHeight = titleSize), color = Ink.Text)
+            Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(headerCode(day, weekMode, firstDayOfWeek), style = Mono.Small, color = Ink.Text2)
+                if (wakingMs > 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Awake ", style = MaterialTheme.typography.labelSmall, color = Ink.Text3)
+                        Text(durationText(wakingMs), style = Mono.Small, color = Ink.Text2)
+                    }
+                }
+            }
+            if (wakingMs > 0) ShareStrip(shares, wakingMs, Modifier.weight(1f).padding(start = 18.dp)) else Spacer(Modifier.weight(1f))
+            IconButton(onClick = onUnfold) {
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Show the month", tint = Ink.Text)
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.Hairline))
+    }
+}
+
+/** The waking shares as one bar, in the legend's order with unknown as minute dashes, and the largest three with their percentages. */
+@Composable
+private fun ShareStrip(shares: List<Pair<Category?, Long>>, totalMs: Long, modifier: Modifier) {
+    val description = shares.joinToString { (c, ms) -> "${c?.label ?: "Unknown"} ${percent(ms, totalMs)}%" }
+    Column(modifier.semantics { contentDescription = "Waking time: $description" }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(6.dp)) {
+            val gap = 2.dp.toPx()
+            val dash = 2.dp.toPx()
+            val dashStep = 3.5.dp.toPx()
+            val usable = size.width - gap * (shares.size - 1)
+            var x = 0f
+            shares.forEach { (category, ms) ->
+                val w = usable * ms / totalMs
+                if (category != null) {
+                    drawRect(category.color, Offset(x, 0f), Size(w, size.height))
+                } else {
+                    var dx = 0f
+                    while (dx < w) {
+                        drawRect(Ink.Unknown, Offset(x + dx, 0f), Size(minOf(dash, w - dx), size.height))
+                        dx += dashStep
+                    }
+                }
+                x += w + gap
+            }
+        }
+        FittingRow(gap = 10.dp, minEntry = 48.dp) {
+            shares.sortedByDescending { it.second }.take(3).forEach { (category, ms) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Swatch(category)
+                    // The name gives way to the figure: a cut name still has its percentage.
+                    Text(
+                        category?.label ?: "Unknown",
+                        Modifier.weight(1f, fill = false).padding(start = 4.dp, end = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Ink.Text2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text("${percent(ms, totalMs)}", style = Mono.Figure, color = Ink.Text, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Entries left to right, each given the room that is left, while that room still holds a swatch, a few
+ * letters and a figure; entries past that are left out rather than cut to a sliver.
+ */
+@Composable
+private fun FittingRow(gap: Dp, minEntry: Dp, content: @Composable () -> Unit) {
+    Layout(content) { measurables, constraints ->
+        val gapPx = gap.roundToPx()
+        val minPx = minEntry.roundToPx()
+        val placed = ArrayList<Pair<Placeable, Int>>()
+        var x = 0
+        for (m in measurables) {
+            val room = constraints.maxWidth - x
+            if (room < minPx) break
+            val p = m.measure(Constraints(maxWidth = room))
+            placed += p to x
+            x += p.width + gapPx
+        }
+        val height = placed.maxOfOrNull { it.first.height } ?: 0
+        layout(constraints.maxWidth, height) { placed.forEach { (p, px) -> p.placeRelative(px, (height - p.height) / 2) } }
     }
 }
 
@@ -389,34 +512,41 @@ private fun ScaleSwitch(weekMode: Boolean, onChange: (Boolean) -> Unit) {
     }
 }
 
+/** Waking time per category for the day, or for its week in week mode. */
+private fun shares(day: DayView, cal: CalendarView, weekMode: Boolean, firstDayOfWeek: java.time.DayOfWeek): List<Pair<Category?, Long>> {
+    if (!weekMode) return day.wakingShares
+    val start = weekStart(day.date, firstDayOfWeek)
+    val week = (0L until 7L).mapNotNull { cal.days[start.plusDays(it)] }
+    val totals = week.flatMap { it.wakingTotals }.groupBy({ it.first }, { it.second }).map { (c, ms) -> c to ms.sum() }
+    return wakingShares(totals, week.sumOf { it.wakingUnknownMs })
+}
+
+private fun weekStart(date: LocalDate, firstDayOfWeek: java.time.DayOfWeek): LocalDate =
+    date.minusDays(((date.dayOfWeek.value - firstDayOfWeek.value + 7) % 7).toLong())
+
+/** The header's large figure: the day of the month, or the week code in week mode. */
+private fun headerTitle(day: DayView, weekMode: Boolean): String = if (weekMode) weekCode(day.date) else "${day.date.dayOfMonth}"
+
+/** Under the large figure: "WED · D364", or the week's dates in week mode. */
+private fun headerCode(day: DayView, weekMode: Boolean, firstDayOfWeek: java.time.DayOfWeek): String = if (weekMode) {
+    val start = weekStart(day.date, firstDayOfWeek)
+    "${DateTimeFormatter.ofPattern("MMM d").format(start).uppercase()}–${start.plusDays(6).dayOfMonth}"
+} else {
+    "${day.date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault()).uppercase()} · D${day.date.dayOfYear}"
+}
+
 @Composable
-private fun ShareHeader(day: DayView, cal: CalendarView, catalog: Catalog, weekMode: Boolean, firstDayOfWeek: java.time.DayOfWeek) {
-    val shares = remember(day, cal, weekMode) {
-        if (!weekMode) {
-            day.wakingShares
-        } else {
-            val lead = (day.date.dayOfWeek.value - firstDayOfWeek.value + 7) % 7
-            val start = day.date.minusDays(lead.toLong())
-            val week = (0L until 7L).mapNotNull { cal.days[start.plusDays(it)] }
-            val totals = week.flatMap { it.wakingTotals }.groupBy({ it.first }, { it.second }).map { (c, ms) -> c to ms.sum() }
-            wakingShares(totals, week.sumOf { it.wakingUnknownMs })
-        }
-    }
+private fun ShareHeader(day: DayView, shares: List<Pair<Category?, Long>>, weekMode: Boolean, firstDayOfWeek: java.time.DayOfWeek, catalog: Catalog) {
     val wakingMs = shares.sumOf { it.second }
-    val weekStart = day.date.minusDays(((day.date.dayOfWeek.value - firstDayOfWeek.value + 7) % 7).toLong())
     Row(
         Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Column {
-            Text(if (weekMode) weekCode(day.date) else "${day.date.dayOfMonth}", style = Mono.Display, color = Ink.Text)
+            Text(headerTitle(day, weekMode), style = Mono.Display, color = Ink.Text)
             Text(
-                if (weekMode) {
-                    "${DateTimeFormatter.ofPattern("MMM d").format(weekStart).uppercase()}–${weekStart.plusDays(6).dayOfMonth}"
-                } else {
-                    "${day.date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault()).uppercase()} · D${day.date.dayOfYear}"
-                },
+                headerCode(day, weekMode, firstDayOfWeek),
                 style = Mono.Small,
                 color = Ink.Text2,
                 modifier = Modifier.padding(top = 6.dp),
