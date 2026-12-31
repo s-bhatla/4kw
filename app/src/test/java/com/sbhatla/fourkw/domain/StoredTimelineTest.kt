@@ -74,8 +74,9 @@ class StoredTimelineTest {
         )
         val slices = RuledDay.slices(view, RuledDay.shown(view, wholeDay = true))
         val lines = slices.filter { it.interval.start >= at(14) && it.interval.end <= at(16) }
-        assertTrue(lines.take(4).all { it.kind == SliceKind.LIFE && it.category == Cat.HEALTH })
-        assertTrue(lines.drop(4).all { it.kind == SliceKind.PENDING })
-        assertEquals(Interval(at(15), at(16)), lines[4].run)
+        val perHour = (HOUR / RuledDay.SLICE_MS).toInt()
+        assertTrue(lines.take(perHour).all { it.kind == SliceKind.LIFE && it.category == Cat.HEALTH })
+        assertTrue(lines.drop(perHour).all { it.kind == SliceKind.PENDING })
+        assertEquals(Interval(at(15), at(16)), lines[perHour].run)
     }
 }
