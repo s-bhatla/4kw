@@ -93,7 +93,6 @@ class RuledDayTest {
         assertEquals(Interval(at(21, 40), at(21, 45)), last.interval)
         assertTrue(last.ongoing)
         assertFalse(slices.first().ongoing)
-        assertEquals(10 * MINUTE, slices.first { it.interval.start == at(21) }.phoneMs)
     }
 
     @Test

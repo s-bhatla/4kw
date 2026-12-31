@@ -106,6 +106,19 @@ class DomainRulesTest {
     }
 
     @Test
+    fun `every place saved as Home is home, and out or far is measured from the nearest`() {
+        val second = KnownPlace(3, "Second home", home.lat + 2.0, home.lon, 150, PlaceKind.HOME, Cat.OTHER)
+        fun kindOf(fix: Fix, places: List<KnownPlace>) =
+            LocationSlots.derive(listOf(fix, fix.copy(at = fix.at + 20 * MINUTE)), places, 50, 10, fix.at + HOUR).map { it.kind }
+        // Either order: the first saved Home doesn't shadow the other.
+        for (homes in listOf(listOf(home, second), listOf(second, home))) {
+            assertEquals(emptyList<SlotKind>(), kindOf(Fix(at(19, 20), second.lat, second.lon, 20f), homes))
+            assertEquals(listOf(SlotKind.OUT), kindOf(Fix(at(19, 20), second.lat + 0.05, second.lon, 50f), homes))
+            assertEquals(listOf(SlotKind.FAR), kindOf(Fix(at(19, 20), home.lat + 1.0, home.lon, 50f), homes))
+        }
+    }
+
+    @Test
     fun `primary layer never double counts and manual entries win`() {
         val window = Interval(at(19, 4), at(20, 4))
         val manual = Block(Interval(at(19, 9), at(19, 10)), Cat.WORK, BlockSource.MANUAL, "Work")

@@ -105,4 +105,35 @@ class DeviceActivityTest {
         assertEquals(4, busy.values.toSet().size)
         assertEquals(busy["brave.exe"], DeviceActivity.tints(listOf("brave.exe" to 1L))["brave.exe"])
     }
+
+    @Test
+    fun `the phone's apps only count while it was unlocked, under their names`() {
+        val sessions = listOf(Interval(at(9), at(9, 30)), Interval(at(10), at(10, 15)))
+        val apps = listOf(
+            AppSession("com.instagram.android", Interval(at(8, 50), at(9, 10))),
+            AppSession("com.google.android.youtube", Interval(at(9, 20), at(10, 5))),
+        )
+        val names = mapOf("com.instagram.android" to "Instagram", "com.google.android.youtube" to "YouTube")
+        val lane = DeviceActivity.phoneLane(sessions, apps) { names.getValue(it) }
+        assertEquals(
+            listOf(
+                DeviceApp("Instagram", null, Interval(at(9), at(9, 10))),
+                DeviceApp("YouTube", null, Interval(at(9, 20), at(9, 30))),
+                DeviceApp("YouTube", null, Interval(at(10), at(10, 5))),
+            ),
+            lane.apps,
+        )
+        assertEquals(sessions, lane.active)
+        assertEquals(setOf("Instagram", "YouTube"), lane.tints.keys)
+    }
+
+    @Test
+    fun `the phone's lane keeps its place, and goes last once fewer computers are left`() {
+        fun computer(id: Long) = DeviceLane(id, "PC $id", DeviceIcon.WINDOWS, emptyList(), emptyList(), emptyMap(), null, failing = false)
+        val phone = DeviceActivity.phoneLane(emptyList(), emptyList()) { it }
+        val computers = listOf(computer(1), computer(2))
+        assertEquals(listOf(0L, 1L, 2L), DeviceActivity.ordered(computers, phone, 0).map { it.id })
+        assertEquals(listOf(1L, 0L, 2L), DeviceActivity.ordered(computers, phone, 1).map { it.id })
+        assertEquals(listOf(1L, 2L, 0L), DeviceActivity.ordered(computers, phone, 5).map { it.id })
+    }
 }

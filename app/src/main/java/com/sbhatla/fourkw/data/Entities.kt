@@ -8,6 +8,7 @@ import com.sbhatla.fourkw.domain.BlockSource
 import com.sbhatla.fourkw.domain.DeviceIcon
 import com.sbhatla.fourkw.domain.PhoneEventType
 import com.sbhatla.fourkw.domain.PlaceKind
+import com.sbhatla.fourkw.domain.SyncProblem
 
 /** Raw, append-only observation of a screen/lock transition. */
 @Entity(tableName = "phone_events", indices = [Index("at")])
@@ -125,7 +126,7 @@ data class DeviceEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val icon: DeviceIcon,
-    /** e.g. http://192.168.0.106:5600 */
+    /** e.g. http://100.101.102.103:5601, the computer's tailnet address (older devices: a Wi-Fi address) */
     val baseUrl: String,
     /** ActivityWatch's own id for its installation: the same computer at a new address is the same device. */
     val awDeviceId: String,
@@ -137,6 +138,8 @@ data class DeviceEntity(
     val lastSyncAt: Long? = null,
     /** Why the last attempt failed; null once one succeeds. */
     val lastError: String? = null,
+    /** The kind of failure [lastError] is; null once one succeeds, or when the kind isn't known. */
+    val problem: SyncProblem? = null,
 )
 
 enum class DeviceBucketKind { WINDOW, AFK }

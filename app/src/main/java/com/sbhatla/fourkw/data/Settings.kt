@@ -26,6 +26,7 @@ class Settings(context: Context, fileName: String = "settings") {
             putInt(PLACE_MIN_DWELL, next.placeMinDwellMinutes)
             putBoolean(TRACKING, next.trackingEnabled)
             putBoolean(WHOLE_DAY, next.showWholeDay)
+            putInt(PHONE_LANE_INDEX, next.phoneLaneIndex)
         }
         state.value = next
     }
@@ -42,6 +43,7 @@ class Settings(context: Context, fileName: String = "settings") {
             placeMinDwellMinutes = prefs.getInt(PLACE_MIN_DWELL, d.placeMinDwellMinutes),
             trackingEnabled = prefs.getBoolean(TRACKING, d.trackingEnabled),
             showWholeDay = prefs.getBoolean(WHOLE_DAY, d.showWholeDay),
+            phoneLaneIndex = prefs.getInt(PHONE_LANE_INDEX, d.phoneLaneIndex),
         )
     }
 
@@ -55,5 +57,6 @@ class Settings(context: Context, fileName: String = "settings") {
         const val PLACE_MIN_DWELL = "place_min_dwell_minutes"
         const val TRACKING = "tracking_enabled"
         const val WHOLE_DAY = "show_whole_day"
+        const val PHONE_LANE_INDEX = "phone_lane_index"
     }
 }

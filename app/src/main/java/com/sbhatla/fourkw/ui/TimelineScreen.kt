@@ -105,11 +105,12 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
     val catalog by viewModel.catalog.collectAsStateWithLifecycle()
     val vacation by viewModel.vacation.collectAsStateWithLifecycle()
     val focus by viewModel.timelineFocus.collectAsStateWithLifecycle()
-    val lanes by viewModel.deviceLanes.collectAsStateWithLifecycle()
+    val lanes by viewModel.lanes.collectAsStateWithLifecycle()
     val syncing by viewModel.syncing.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var weekMode by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
+    var helpingDevice by remember { mutableStateOf<Long?>(null) }
     var answering by remember { mutableStateOf<GapInfo?>(null) }
 
     val firstDayOfWeek = remember { WeekFields.of(Locale.getDefault()).firstDayOfWeek }
@@ -190,7 +191,7 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
         RuledDayView(
             day = current,
             wholeDay = config.showWholeDay,
-            phoneColor = catalog.category(Builtin.SCREEN).color,
+            plainBarColor = catalog.category(Builtin.SCREEN).color,
             lanes = lanes,
             syncing = syncing,
             onSyncDevice = { lane ->
@@ -198,6 +199,8 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                     Toast.makeText(context, error?.let { "${lane.name}: $it" } ?: "${lane.name} synced", Toast.LENGTH_SHORT).show()
                 }
             },
+            onDeviceHelp = { helpingDevice = it.id },
+            onMoveLane = viewModel::moveLane,
             onAnswer = { answering = it },
             onEdit = { editing = it },
             onAdjust = { target, to -> target.block?.let { viewModel.adjust(target.interval, to, it) } },
@@ -207,6 +210,7 @@ fun TimelineScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
         )
     }
 
+    helpingDevice?.let { id -> DeviceHelpSheet(viewModel, id, onDismiss = { helpingDevice = null }) }
     editing?.let { target ->
         val block = target.block
         PickSheet(

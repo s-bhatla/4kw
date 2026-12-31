@@ -101,7 +101,7 @@ class Layers private constructor(
             val placeBlocks = slots.filter { it.kind == SlotKind.PLACE }.map(::slotBlock)
             val roamingBlocks = slots.filter { it.kind != SlotKind.PLACE }.map(::slotBlock)
             val vacation = catalog.category(Builtin.VACATION)
-            val vacationBlocks = VacationMode.away(fixes, places.firstOrNull { it.kind == PlaceKind.HOME }, vacations, config.placeMinDwellMinutes, now)
+            val vacationBlocks = VacationMode.away(fixes, places, vacations, config.placeMinDwellMinutes, now)
                 .map { Block(it, vacation, BlockSource.VACATION, vacation.label) }
             val appBlocks = AppUsage.screenBlocks(apps, phone.sessions, catalog)
             val screen = catalog.category(Builtin.SCREEN)

@@ -27,10 +27,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -43,9 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,6 +55,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sbhatla.fourkw.devices.AwClient
 import com.sbhatla.fourkw.devices.DeviceSetup
 import com.sbhatla.fourkw.devices.DeviceSync
 import com.sbhatla.fourkw.devices.Probe
@@ -72,10 +71,12 @@ fun DevicesSection(viewModel: MainViewModel) {
     val context = LocalContext.current
     var adding by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Device?>(null) }
+    var helping by remember { mutableStateOf<Long?>(null) }
 
     Text(
-        "Computers running ActivityWatch on the same Wi-Fi. Each gets a lane beside Phone showing when you were at it; " +
-            "your day itself doesn't change. Read every hour, when you open 4kw, and when you tap its icon above the lane.",
+        "Computers running ActivityWatch, read through Tailscale from wherever you are; 4kw switches Tailscale on only while it reads them. " +
+            "Each gets a lane beside Phone showing when you were at it; your day itself doesn't change. " +
+            "Read every hour, when you open 4kw, and when you tap its icon above the lane.",
         style = MaterialTheme.typography.bodySmall,
         color = Ink.Text2,
     )
@@ -92,18 +93,23 @@ fun DevicesSection(viewModel: MainViewModel) {
                         }
                     },
                     onDelete = { removing = device },
+                    onHelp = { helping = device.id },
                 )
             }
             HorizontalDivider(color = Ink.Hairline)
         }
     }
-    if (devices.size < DeviceSync.MAX_DEVICES) {
+    // Full, a computer still read at a Wi-Fi address can still be moved to Tailscale through the same flow.
+    val full = devices.size >= DeviceSync.MAX_DEVICES
+    if (!full || devices.any { !DeviceSetup.isTailnet(AwClient.host(it.baseUrl)) }) {
         OutlinedButton(onClick = { adding = true }, modifier = Modifier.padding(top = 4.dp)) { Text("Add a computer") }
-    } else {
+    }
+    if (full) {
         Text("Up to ${DeviceSync.MAX_DEVICES} computers, so the lanes stay readable.", style = MaterialTheme.typography.bodySmall, color = Ink.Text2)
     }
 
     if (adding) AddDeviceSheet(viewModel, onDismiss = { adding = false })
+    helping?.let { id -> DeviceHelpSheet(viewModel, id, onDismiss = { helping = null }) }
     removing?.let { device ->
         AlertDialog(
             onDismissRequest = { removing = null },
@@ -122,7 +128,7 @@ fun DevicesSection(viewModel: MainViewModel) {
 }
 
 @Composable
-private fun DeviceRow(device: Device, busy: Boolean, onSync: () -> Unit, onDelete: () -> Unit) {
+private fun DeviceRow(device: Device, busy: Boolean, onSync: () -> Unit, onDelete: () -> Unit, onHelp: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) { DeviceGlyph(device.icon, Ink.Text2, size = 16.dp) }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
@@ -136,21 +142,25 @@ private fun DeviceRow(device: Device, busy: Boolean, onSync: () -> Unit, onDelet
             Text(status, style = MaterialTheme.typography.bodySmall, color = if (device.lastError != null && !busy) Ink.Red else Ink.Text2)
             Text(device.baseUrl.removePrefix("http://"), style = Mono.Small, color = Ink.Text3)
         }
+        if (device.lastError != null && !busy) {
+            IconButton(onClick = onHelp) { Icon(Icons.Filled.Info, "What to do about ${device.name}", tint = Ink.Text) }
+        }
         IconButton(onClick = onSync, enabled = !busy) { Icon(Icons.Filled.Refresh, "Sync ${device.name} now", tint = Ink.Text2) }
         IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Remove ${device.name}", tint = Ink.Text2) }
     }
 }
 
 
-private enum class AddStep { SYSTEM, SETUP, FIND, NAME }
+private enum class AddStep { SYSTEM, SETUP, CONNECT, NAME }
 
-/** Which computer, the one-time setup on it, finding it on the Wi-Fi, then a name and icon for its lane. */
+/** Which computer, Tailscale and the one command on it, its Tailscale address, then a name and icon for its lane. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddDeviceSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
     var step by remember { mutableStateOf(AddStep.SYSTEM) }
     var os by remember { mutableStateOf(DeviceSetup.Os.WINDOWS) }
     var found by remember { mutableStateOf<Probe.Found?>(null) }
+    val devices by viewModel.devices.collectAsStateWithLifecycle()
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Ink.Surface2) {
         Column(
@@ -167,7 +177,7 @@ private fun AddDeviceSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
                     when (step) {
                         AddStep.SYSTEM -> "Add a computer"
                         AddStep.SETUP -> "Set up the ${os.label} computer"
-                        AddStep.FIND -> "Find it on this Wi-Fi"
+                        AddStep.CONNECT -> "Connect to it"
                         AddStep.NAME -> "Name its lane"
                     },
                     Modifier.weight(1f),
@@ -181,13 +191,13 @@ private fun AddDeviceSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
                     os = it
                     step = AddStep.SETUP
                 })
-                AddStep.SETUP -> SetupStep(os, remember { viewModel.phoneIp() }, onNext = { step = AddStep.FIND })
-                AddStep.FIND -> FindStep(viewModel, os, onFound = {
+                AddStep.SETUP -> SetupStep(os, onNext = { step = AddStep.CONNECT })
+                AddStep.CONNECT -> ConnectStep(viewModel, os, onFound = {
                     found = it
                     step = AddStep.NAME
                 })
                 AddStep.NAME -> found?.let { f ->
-                    NameStep(f, os, onAdd = { name, icon ->
+                    NameStep(f, os, existing = devices.firstOrNull { it.awDeviceId == f.info.deviceId }, full = devices.size >= DeviceSync.MAX_DEVICES, onAdd = { name, icon ->
                         viewModel.addDevice(f, name, icon)
                         onDismiss()
                     })
@@ -216,22 +226,39 @@ private fun SystemStep(onPick: (DeviceSetup.Os) -> Unit) {
     }
 }
 
-/** The commands to run once on the computer, with this phone's address filled in, to copy or send there. */
+/**
+ * Tailscale on both ends: this phone's state (with the way to turn it on), then what to install on the
+ * computer and the one command that shares ActivityWatch over Tailscale.
+ */
 @Composable
-private fun SetupStep(os: DeviceSetup.Os, phoneIp: String?, onNext: () -> Unit) {
-    val context = LocalContext.current
-    if (phoneIp == null) {
-        Text("Connect this phone to the same Wi-Fi as the computer first.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-        return
-    }
-    val script = remember(os, phoneIp) { DeviceSetup.script(os, phoneIp) }
+private fun SetupStep(os: DeviceSetup.Os, onNext: () -> Unit) {
     Text(
-        "Once, on the computer: this lets only this phone ($phoneIp) read its ActivityWatch. Nothing else on the Wi-Fi can, " +
-            "and ActivityWatch keeps working as before.",
+        "4kw reads the computer through Tailscale, from anywhere and on any network, and only your own devices can. " +
+            "ActivityWatch keeps working as before.",
         style = MaterialTheme.typography.bodySmall,
         color = Ink.Text2,
     )
+    Text("On this phone", style = MaterialTheme.typography.labelLarge, color = Ink.Text2)
+    PhoneTailscale(rememberPhoneTailscale())
+    Text("On the computer", style = MaterialTheme.typography.labelLarge, color = Ink.Text2)
+    Text(os.install, style = MaterialTheme.typography.bodyMedium, color = Ink.Text)
     Text(os.where, style = MaterialTheme.typography.bodyMedium, color = Ink.Text)
+    SetupScript(os)
+    Text(
+        "It ends by printing the computer's Tailscale address, which you'll type next. If it shows a link to turn on Serve, open it, turn Serve on, and run the command again.",
+        style = MaterialTheme.typography.bodySmall,
+        color = Ink.Text3,
+    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Button(onClick = onNext) { Text("Done, connect") }
+    }
+}
+
+/** The setup command for [os], to copy or send to the computer. */
+@Composable
+internal fun SetupScript(os: DeviceSetup.Os) {
+    val context = LocalContext.current
+    val script = remember(os) { DeviceSetup.script(os) }
     SelectionContainer {
         Text(
             script,
@@ -255,61 +282,37 @@ private fun SetupStep(os: DeviceSetup.Os, phoneIp: String?, onNext: () -> Unit) 
             context.startActivity(Intent.createChooser(send, "Send the setup to your computer"))
         }) { Text("Send to computer") }
     }
-    Text("If this phone's address on the Wi-Fi ever changes, run it again.", style = MaterialTheme.typography.bodySmall, color = Ink.Text3)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        Button(onClick = onNext) { Text("Done, find it") }
-    }
 }
 
-/** Searches the Wi-Fi straight away; an address can be typed instead. */
+/**
+ * The computer's Tailscale address, as the setup command printed it, checked before going on. A computer
+ * that is already a lane (read at another address, say) keeps its lane and history.
+ */
 @Composable
-private fun FindStep(viewModel: MainViewModel, os: DeviceSetup.Os, onFound: (Probe.Found) -> Unit) {
-    var round by remember { mutableIntStateOf(0) }
-    var results by remember { mutableStateOf<List<Probe.Found>?>(null) }
-    LaunchedEffect(round) {
-        results = null
-        results = viewModel.search()
-    }
+private fun ConnectStep(viewModel: MainViewModel, os: DeviceSetup.Os, onFound: (Probe.Found) -> Unit) {
     var address by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    when (val list = results) {
-        null -> Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(Modifier.size(16.dp), color = Ink.Text2, strokeWidth = 2.dp)
-            Text("Looking for ActivityWatch on this Wi-Fi…", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium, color = Ink.Text2)
-        }
-        else -> {
-            if (list.isEmpty()) {
-                Text(
-                    "Nothing found. Check the setup finished without errors on the computer, that it's awake, and that ActivityWatch is running.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Ink.Text2,
-                )
-            } else {
-                Column {
-                    list.forEach { found ->
-                        HorizontalDivider(color = Ink.Hairline)
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { onFound(found) },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            DeviceGlyph(os.icon, Ink.Text, size = 20.dp)
-                            Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                                Text(found.info.hostname, style = MaterialTheme.typography.bodyLarge, color = Ink.Text)
-                                Text(found.baseUrl.removePrefix("http://"), style = Mono.Small, color = Ink.Text3)
-                            }
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Ink.Text3)
-                        }
-                    }
-                    HorizontalDivider(color = Ink.Hairline)
-                }
-            }
-            TextButton(onClick = { round++ }) { Text("Search again") }
-        }
+    var checked by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<Probe.Failed?>(null) }
+    var help by remember { mutableStateOf<Probe.Failed?>(null) }
+    help?.let { failed ->
+        SyncHelpSheet(
+            title = "Couldn't read it",
+            message = failed.message,
+            problem = failed.problem,
+            computerName = "the computer",
+            device = null,
+            os = os,
+            checked = AwClient.baseUrl(checked)?.removePrefix("http://"),
+            onDismiss = { help = null },
+        )
     }
 
-    Text("Or type its address", style = MaterialTheme.typography.labelLarge, color = Ink.Text2, modifier = Modifier.padding(top = 8.dp))
+    Text(
+        "Type the address the command printed on the computer. It's also under the computer's name in the Tailscale app on this phone.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = Ink.Text2,
+    )
     Row(verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             address,
@@ -317,8 +320,8 @@ private fun FindStep(viewModel: MainViewModel, os: DeviceSetup.Os, onFound: (Pro
                 address = it
                 error = null
             },
-            label = { Text("IP address") },
-            placeholder = { Text("192.168.0.106") },
+            label = { Text("Tailscale address") },
+            placeholder = { Text("100.101.102.103") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
             modifier = Modifier.weight(1f),
@@ -326,11 +329,12 @@ private fun FindStep(viewModel: MainViewModel, os: DeviceSetup.Os, onFound: (Pro
         TextButton(
             onClick = {
                 checking = true
+                checked = address
                 viewModel.probeDevice(address) { probe ->
                     checking = false
                     when (probe) {
                         is Probe.Found -> onFound(probe)
-                        is Probe.Failed -> error = probe.message
+                        is Probe.Failed -> error = probe
                     }
                 }
             },
@@ -338,15 +342,28 @@ private fun FindStep(viewModel: MainViewModel, os: DeviceSetup.Os, onFound: (Pro
             modifier = Modifier.padding(start = 8.dp),
         ) { Text(if (checking) "Checking…" else "Check") }
     }
-    error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+    error?.let { failed ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(failed.message, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            IconButton(onClick = { help = failed }) { Icon(Icons.Filled.Info, "What to do", tint = Ink.Text) }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NameStep(found: Probe.Found, os: DeviceSetup.Os, onAdd: (String, DeviceIcon) -> Unit) {
-    var name by remember(found) { mutableStateOf(found.info.hostname) }
-    var icon by remember(found) { mutableStateOf(os.icon) }
+private fun NameStep(found: Probe.Found, os: DeviceSetup.Os, existing: Device?, full: Boolean, onAdd: (String, DeviceIcon) -> Unit) {
+    // A computer that already has a lane keeps its name and icon unless they're changed here.
+    var name by remember(found) { mutableStateOf(existing?.name ?: found.info.hostname) }
+    var icon by remember(found) { mutableStateOf(existing?.icon ?: os.icon) }
     Text("${found.info.hostname} · ActivityWatch ${found.info.version}", style = Mono.Small, color = Ink.Text)
+    if (existing != null) {
+        Text(
+            "This computer already has a lane, ${existing.name}. It moves to this address with everything read from it.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Ink.Text2,
+        )
+    }
     Text(
         when {
             !found.hasAfk -> "ActivityWatch's AFK watcher isn't running there, so 4kw can't tell when you were at this computer. Turn it on in ActivityWatch."
@@ -369,7 +386,18 @@ private fun NameStep(found: Probe.Found, os: DeviceSetup.Os, onAdd: (String, Dev
             )
         }
     }
+    // Moving a lane is always allowed; a new one only below the limit.
+    val tooMany = existing == null && full
+    if (tooMany) {
+        Text(
+            "This computer has no lane yet, and there are already ${DeviceSync.MAX_DEVICES}. Remove one to add it.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        Button(enabled = found.hasAfk && name.isNotBlank(), onClick = { onAdd(name.trim(), icon) }) { Text("Add") }
+        Button(enabled = found.hasAfk && name.isNotBlank() && !tooMany, onClick = { onAdd(name.trim(), icon) }) {
+            Text(if (existing != null) "Move lane" else "Add")
+        }
     }
 }

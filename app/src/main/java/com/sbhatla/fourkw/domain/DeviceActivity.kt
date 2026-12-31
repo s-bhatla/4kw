@@ -16,13 +16,59 @@ data class Device(
     val name: String,
     val icon: DeviceIcon,
     val baseUrl: String,
+    /** ActivityWatch's own id for its installation: the same computer at a new address is the same device. */
+    val awDeviceId: String,
     val hostname: String,
     val version: String,
     /** The last read that finished. */
     val lastSyncAt: Long?,
-    /** Why the last attempt failed; null once one succeeds. */
+    /** Why the last attempt failed, in words; null once one succeeds. */
     val lastError: String?,
+    /** What kind of failure [lastError] is, so 4kw can say what to do; null when it worked or the kind isn't known. */
+    val problem: SyncProblem?,
 )
+
+/** Why reading a computer's ActivityWatch failed, as a kind 4kw can explain step by step. */
+enum class SyncProblem {
+    /** Tailscale on this phone couldn't be switched on (not installed, signed out, or it didn't connect), so no tailnet address can be reached. */
+    TAILSCALE_OFF,
+
+    /** Another app's VPN is on; Android runs one at a time, and 4kw doesn't push it aside for Tailscale. */
+    OTHER_VPN,
+
+    /** Nothing answered in time: the computer is asleep, off the tailnet, or (at an old Wi-Fi address) somewhere else. */
+    NO_ANSWER,
+
+    /** The computer is there but nothing listens on the port: Tailscale Serve isn't sharing it, or ActivityWatch isn't running. */
+    REFUSED,
+
+    /** The address can't be reached from this phone. */
+    NO_ROUTE,
+
+    /** A different ActivityWatch answers at the computer's address. */
+    OTHER_COMPUTER,
+
+    /** Something answered, but not ActivityWatch. */
+    NOT_ACTIVITYWATCH,
+
+    /** ActivityWatch asks for an API key. */
+    API_KEY,
+
+    /** ActivityWatch refused the request's host. */
+    HOST_REFUSED,
+
+    /** ActivityWatch answered with another HTTP error. */
+    SERVER_ERROR,
+
+    /** ActivityWatch sent times 4kw can't read. */
+    UNREADABLE_TIME,
+
+    /** What was typed isn't an address. */
+    BAD_ADDRESS,
+
+    /** What was typed isn't a tailnet address. */
+    NOT_TAILNET,
+}
 
 /** What one ActivityWatch event says, reduced to what a lane needs. Window titles are never kept. */
 sealed interface DeviceSignal {
@@ -41,11 +87,13 @@ data class DeviceApp(val app: String, val title: String?, val interval: Interval
 /** One line of what a device was used for: the same app and tab, across short breaks, with the time actually in front. */
 data class DeviceUse(val app: String, val title: String?, val interval: Interval, val activeMs: Long)
 
-/** One device's lane over a stretch of time. */
+/** One device's lane over a stretch of time: a computer's, or this phone's own. */
 data class DeviceLane(
+    /** The computer's id; [PHONE_ID] for this phone. */
     val id: Long,
     val name: String,
-    val icon: DeviceIcon,
+    /** The computer's line icon; null for this phone. */
+    val icon: DeviceIcon?,
     /** When someone was at the device, chronological and disjoint. */
     val active: List<Interval>,
     /** Apps in front while active, chronological. */
@@ -54,7 +102,17 @@ data class DeviceLane(
     val tints: Map<String, Long>,
     /** Everything up to here has been read from the device; later time is not synced yet, not idle. Null: never synced. */
     val syncedThrough: Long?,
-)
+    /** The last read failed: the lane's head offers what to do about it. */
+    val failing: Boolean,
+) {
+    /** Read live from this phone's unlocks and usage record: never behind, never failing, nothing to sync. */
+    val isThisPhone: Boolean get() = id == PHONE_ID
+
+    companion object {
+        /** Room never generates 0, so it can't name a computer. */
+        const val PHONE_ID = 0L
+    }
+}
 
 object DeviceActivity {
     /** Moving between two windows of one app leaves a brief gap; anything shorter is the same stretch. */
@@ -108,6 +166,19 @@ object DeviceActivity {
         val parts = apps.mapNotNull { a -> a.interval.intersect(span)?.let { DeviceUse(a.app, a.title, it, it.durationMs) } }
         return join(join(parts).filter { it.activeMs >= minMs })
     }
+
+    /**
+     * This phone's lane: in use while unlocked ([sessions], chronological and disjoint), with each app's time in
+     * front inside that, named by [label].
+     */
+    fun phoneLane(sessions: List<Interval>, appSessions: List<AppSession>, label: (String) -> String): DeviceLane {
+        val inFront = apps(appSessions.map { DeviceSignal.Window(it.interval, label(it.packageName)) }, sessions)
+        return DeviceLane(DeviceLane.PHONE_ID, "Phone", null, sessions, inFront, tints(totals(inFront)), syncedThrough = null, failing = false)
+    }
+
+    /** The lanes in the owner's order: computers by position, with the phone's lane [phoneIndex] lanes in. */
+    fun ordered(computers: List<DeviceLane>, phone: DeviceLane, phoneIndex: Int): List<DeviceLane> =
+        computers.toMutableList().apply { add(phoneIndex.coerceIn(0, size), phone) }
 
     /** An app as people call it, without ".exe" or ".app". */
     fun appName(app: String): String = app.removeSuffix(".exe").removeSuffix(".EXE").removeSuffix(".app")

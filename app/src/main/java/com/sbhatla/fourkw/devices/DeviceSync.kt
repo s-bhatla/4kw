@@ -1,8 +1,6 @@
 package com.sbhatla.fourkw.devices
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import com.sbhatla.fourkw.app
 import com.sbhatla.fourkw.data.DeviceBucketEntity
 import com.sbhatla.fourkw.data.DeviceBucketKind
@@ -13,13 +11,10 @@ import com.sbhatla.fourkw.domain.DAY
 import com.sbhatla.fourkw.domain.DeviceActivity
 import com.sbhatla.fourkw.domain.HOUR
 import com.sbhatla.fourkw.domain.MINUTE
+import com.sbhatla.fourkw.domain.SyncProblem
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
@@ -27,22 +22,25 @@ import java.io.IOException
 sealed interface Probe {
     data class Found(val baseUrl: String, val info: AwInfo, val hasWindow: Boolean, val hasAfk: Boolean) : Probe
 
-    data class Failed(val message: String) : Probe
+    data class Failed(val message: String, val problem: SyncProblem?) : Probe
 }
 
 /**
- * Reads each device's ActivityWatch over the local network: hourly, when the app opens, and when its lane
- * icon is tapped. Only on Wi-Fi or Ethernet; elsewhere nothing is tried and lanes show "not synced" past the
- * last read. Each bucket's read continues where the last one stopped; the first goes back to when
- * observation began.
+ * Reads each device's ActivityWatch through Tailscale: hourly, when the app opens, and when its lane icon is
+ * tapped, on any network. Tailscale on this phone is switched on for the read and off again after, when it
+ * was off. Each bucket's read continues where the last one stopped; the first goes back to when observation began.
  */
 object DeviceSync {
     const val MAX_DEVICES = 4
     const val PERIOD_MS = HOUR
 
+    /** One read or check at a time, so Tailscale sessions never overlap. */
     private val mutex = Mutex()
 
-    /** Opening the app within this of a device's last read doesn't read it again. */
+    /** When each device was last tried, worked or not; guarded by [mutex]. */
+    private val triedAt = HashMap<Long, Long>()
+
+    /** Opening the app within this of a device's last try doesn't try it again. */
     private const val FRESH_MS = 5 * MINUTE
 
     /** One request covers at most this much time, so a long first read stays a few small responses. */
@@ -54,100 +52,136 @@ object DeviceSync {
     /** With nothing new, the next read still starts this far back: watchers hold events briefly before sending. */
     private const val SETTLE_MS = 10 * MINUTE
 
-    /** Searching the Wi-Fi: addresses tried at once, and how long each may take to accept a connection. */
-    private const val SEARCH_PARALLEL = 64
-    private const val SEARCH_TIMEOUT_MS = 500
+    /** After switching Tailscale on, how long a computer may take to answer while the tunnel to it comes up. */
+    private const val REACH_TIMEOUT_MS = 10_000
 
-    /** On Wi-Fi or Ethernet, where the owner's computers can be. */
-    @Suppress("DEPRECATION")
-    fun onLocalNetwork(context: Context): Boolean {
-        val cm = context.getSystemService(ConnectivityManager::class.java)
-        return cm.allNetworks.any { network ->
-            cm.getNetworkCapabilities(network)?.let {
-                it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-            } == true
+    /**
+     * Asks what answers at [address], a computer's tailnet address: an ActivityWatch, and whether it has the
+     * window and AFK watchers. Switches Tailscale on for the check when it's off.
+     */
+    suspend fun probe(context: Context, address: String): Probe = exclusive(context) {
+        val url = AwClient.baseUrl(address) ?: return@exclusive Probe.Failed("Enter an address like 100.101.102.103", SyncProblem.BAD_ADDRESS)
+        if (!DeviceSetup.isTailnet(AwClient.host(url))) {
+            return@exclusive Probe.Failed("That isn't a Tailscale address; those start with 100.", SyncProblem.NOT_TAILNET)
+        }
+        val open = when (val s = TailscaleSwitch.open(context, foreground = true)) {
+            is TailscaleSwitch.Session.Failed -> return@exclusive Probe.Failed(s.message, s.problem)
+            is TailscaleSwitch.Session.Open -> s
+        }
+        session = open
+        try {
+            withContext(Dispatchers.IO) {
+                if (open.switchedOn) AwClient.awaitReachable(url, REACH_TIMEOUT_MS)
+                val info = AwClient.info(url)
+                val buckets = AwClient.buckets(url).filter { it.hostname.equals(info.hostname, ignoreCase = true) }
+                Probe.Found(url, info, buckets.any { it.type == AwClient.WINDOW_TYPE }, buckets.any { it.type == AwClient.AFK_TYPE })
+            }
+        } catch (e: IOException) {
+            Probe.Failed(e.message ?: "Couldn't reach it", (e as? AwException)?.problem)
         }
     }
 
-    /** Asks what answers at [address]: an ActivityWatch, and whether it has the window and AFK watchers. */
-    suspend fun probe(context: Context, address: String): Probe {
-        val urls = AwClient.baseUrls(address)
-        if (urls.isEmpty()) return Probe.Failed("Enter an address like 192.168.0.106")
-        if (!onLocalNetwork(context)) return Probe.Failed("Connect to the same Wi-Fi as the computer first")
-        return withContext(Dispatchers.IO) {
-            val tries = urls.map { probeUrl(it) }
-            // The first that worked; otherwise why the first (the setup's port) failed.
-            tries.firstOrNull { it is Probe.Found } ?: tries.first()
+    /**
+     * Reads every device not tried in the last few minutes, all in one Tailscale session. [foreground] while
+     * 4kw is on screen. A tap's read pauses and resumes 4kw, and the resume lands here; skipping what was just
+     * tried keeps it from reading again, and from overwriting what the tap found.
+     */
+    suspend fun syncAll(context: Context, foreground: Boolean = false) {
+        exclusive(context) {
+            val now = System.currentTimeMillis()
+            val due = context.app.repository.devices().filter {
+                val last = maxOf(it.lastSyncAt ?: 0, triedAt[it.id] ?: 0)
+                now - last >= FRESH_MS
+            }
+            if (due.isEmpty()) {
+                session = TailscaleSwitch.leftOn(context)
+                return@exclusive
+            }
+            readAll(context, due, foreground)
         }
     }
 
-    /** Every ActivityWatch this phone can read on its Wi-Fi, on the setup's port or ActivityWatch's own. */
-    suspend fun search(context: Context): List<Probe.Found> {
-        val local = DeviceSetup.phoneAddress(context) ?: return emptyList()
-        val permits = Semaphore(SEARCH_PARALLEL)
-        return withContext(Dispatchers.IO) {
-            neighbours(local.ip, local.prefixLength).map { host ->
-                async {
-                    permits.withPermit {
-                        listOf(DeviceSetup.PORT, AwClient.DEFAULT_PORT).firstNotNullOfOrNull { port ->
-                            if (AwClient.isOpen(host, port, SEARCH_TIMEOUT_MS)) probeUrl("http://$host:$port") as? Probe.Found else null
-                        }
+    /** Reads one device now; returns why it failed, or null. [foreground] while 4kw is on screen. */
+    suspend fun sync(context: Context, deviceId: Long, foreground: Boolean = false): String? = exclusive(context) {
+        val device = context.app.repository.device(deviceId) ?: return@exclusive null
+        readAll(context, listOf(device), foreground)[deviceId]
+    }
+
+    /** The Tailscale session a read under [exclusive] opened, if it opened one. */
+    private class Hold {
+        var session: TailscaleSwitch.Session.Open? = null
+    }
+
+    /**
+     * Runs [block] holding [mutex]. Its result comes back as soon as the read is done; switching Tailscale off
+     * after it, which can take several seconds, follows in the app's scope, still holding [mutex], so the next
+     * read can't start before Tailscale is off. It is switched off even when [block] fails or is cancelled.
+     */
+    private suspend fun <T> exclusive(context: Context, block: suspend Hold.() -> T): T {
+        mutex.lock()
+        val hold = Hold()
+        try {
+            return hold.block()
+        } finally {
+            val session = hold.session
+            if (session == null) {
+                mutex.unlock()
+            } else {
+                context.app.appScope.launch {
+                    try {
+                        session.close()
+                    } finally {
+                        mutex.unlock()
                     }
                 }
-            }.awaitAll().filterNotNull().distinctBy { it.info.deviceId }
+            }
         }
     }
 
-    /** The other addresses of this phone's network; never more than the 254 of a /24. */
-    internal fun neighbours(ip: String, prefixLength: Int): List<String> {
-        val parts = ip.split('.').mapNotNull { it.toIntOrNull() }
-        if (parts.size != 4) return emptyList()
-        val own = parts.fold(0L) { acc, p -> acc shl 8 or p.toLong() }
-        val prefix = prefixLength.coerceIn(24, 30)
-        val size = 1L shl (32 - prefix)
-        val network = own and (size - 1).inv() and 0xFFFFFFFFL
-        return (1L until size - 1).map { network + it }.filter { it != own }.map { a ->
-            "${a shr 24 and 255}.${a shr 16 and 255}.${a shr 8 and 255}.${a and 255}"
-        }
-    }
-
-    private fun probeUrl(baseUrl: String): Probe = try {
-        val info = AwClient.info(baseUrl)
-        val buckets = AwClient.buckets(baseUrl).filter { it.hostname.equals(info.hostname, ignoreCase = true) }
-        Probe.Found(baseUrl, info, buckets.any { it.type == AwClient.WINDOW_TYPE }, buckets.any { it.type == AwClient.AFK_TYPE })
-    } catch (e: IOException) {
-        Probe.Failed(e.message ?: "Couldn't reach it")
-    }
-
-    /** Reads every device not read in the last few minutes. Off the local network nothing is tried. */
-    suspend fun syncAll(context: Context) {
-        if (!onLocalNetwork(context)) return
-        val now = System.currentTimeMillis()
-        for (device in context.app.repository.devices()) {
-            if (device.lastSyncAt != null && now - device.lastSyncAt < FRESH_MS) continue
-            sync(context, device.id)
-        }
-    }
-
-    /** Reads one device now; returns why it failed, or null. */
-    suspend fun sync(context: Context, deviceId: Long): String? = mutex.withLock {
+    /**
+     * Reads [devices], those at tailnet addresses inside one Tailscale session; returns why each failed, or
+     * null. A computer still at a Wi-Fi address is read as it is, without Tailscale.
+     */
+    private suspend fun Hold.readAll(context: Context, devices: List<DeviceEntity>, foreground: Boolean): Map<Long, String?> {
         val repository = context.app.repository
-        val device = repository.device(deviceId) ?: return@withLock null
-        if (!onLocalNetwork(context)) return@withLock "Not on Wi-Fi"
-        try {
-            withContext(Dispatchers.IO) { read(repository, device) }
-            null
-        } catch (e: IOException) {
-            val message = e.message ?: "Couldn't read it"
-            repository.markDeviceFailed(device.id, message)
-            message
+        val results = HashMap<Long, String?>()
+        val now = System.currentTimeMillis()
+        devices.forEach { triedAt[it.id] = now }
+        val (viaTailnet, direct) = devices.partition { DeviceSetup.isTailnet(AwClient.host(it.baseUrl)) }
+        direct.forEach { results[it.id] = readOne(repository, it, awaitTunnel = false) }
+        if (viaTailnet.isEmpty()) return results
+        when (val session = TailscaleSwitch.open(context, foreground)) {
+            is TailscaleSwitch.Session.Failed -> viaTailnet.forEach {
+                repository.markDeviceFailed(it.id, session.message, session.problem)
+                results[it.id] = session.message
+            }
+            is TailscaleSwitch.Session.Open -> {
+                this.session = session
+                viaTailnet.forEach { results[it.id] = readOne(repository, it, awaitTunnel = session.switchedOn) }
+            }
         }
+        return results
+    }
+
+    /** Reads one device; returns why it failed, or null. [awaitTunnel] just after Tailscale was switched on. */
+    private suspend fun readOne(repository: Repository, device: DeviceEntity, awaitTunnel: Boolean): String? = try {
+        withContext(Dispatchers.IO) {
+            if (awaitTunnel) AwClient.awaitReachable(device.baseUrl, REACH_TIMEOUT_MS)
+            read(repository, device)
+        }
+        null
+    } catch (e: IOException) {
+        val message = e.message ?: "Couldn't read it"
+        repository.markDeviceFailed(device.id, message, (e as? AwException)?.problem)
+        message
     }
 
     private suspend fun read(repository: Repository, device: DeviceEntity) {
         val now = System.currentTimeMillis()
         val info = AwClient.info(device.baseUrl)
-        if (info.deviceId != device.awDeviceId) throw AwException("A different ActivityWatch answers there now (${info.hostname})")
+        if (info.deviceId != device.awDeviceId) {
+            throw AwException("A different computer answers there now (${info.hostname})", SyncProblem.OTHER_COMPUTER)
+        }
         repository.addDeviceBuckets(
             AwClient.buckets(device.baseUrl).mapNotNull { b -> kindOf(b, info.hostname)?.let { DeviceBucketEntity(device.id, b.id, it, cursor = null) } },
         )

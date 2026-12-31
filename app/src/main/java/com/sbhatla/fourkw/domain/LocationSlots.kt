@@ -64,21 +64,18 @@ object LocationSlots {
         minDwellMinutes: Int,
         now: Long,
     ): List<LocationSlot> {
-        val home = places.firstOrNull { it.kind == PlaceKind.HOME }
-        val others = places.filter { it.kind != PlaceKind.HOME }
+        val (homes, others) = places.partition { it.kind == PlaceKind.HOME }
 
         fun situation(fix: Fix): Situation {
             others.map { it to distanceM(fix.lat, fix.lon, it.lat, it.lon) }
                 .filter { (place, d) -> d <= place.radiusM }
                 .minByOrNull { it.second }
                 ?.let { return Situation(SlotKind.PLACE, it.first) }
-            if (home == null) return Situation(null, null)
-            val fromHome = distanceM(fix.lat, fix.lon, home.lat, home.lon)
-            return when {
-                fromHome <= home.radiusM -> Situation(null, home)
-                fromHome > farAwayKm * 1000.0 -> Situation(SlotKind.FAR, null)
-                else -> Situation(SlotKind.OUT, null)
-            }
+            if (homes.isEmpty()) return Situation(null, null)
+            // Every place saved as Home is home; out and far are measured from the nearest one.
+            val fromHomes = homes.map { it to distanceM(fix.lat, fix.lon, it.lat, it.lon) }
+            fromHomes.firstOrNull { (home, d) -> d <= home.radiusM }?.let { return Situation(null, it.first) }
+            return if (fromHomes.all { it.second > farAwayKm * 1000.0 }) Situation(SlotKind.FAR, null) else Situation(SlotKind.OUT, null)
         }
 
         val runs = ArrayList<MutableList<Pair<Fix, Situation>>>()

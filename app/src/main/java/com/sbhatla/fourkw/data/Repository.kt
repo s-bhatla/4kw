@@ -22,6 +22,7 @@ import com.sbhatla.fourkw.domain.DeviceActivity
 import com.sbhatla.fourkw.domain.DeviceIcon
 import com.sbhatla.fourkw.domain.DeviceLane
 import com.sbhatla.fourkw.domain.DeviceSignal
+import com.sbhatla.fourkw.domain.SyncProblem
 import com.sbhatla.fourkw.domain.Fix
 import com.sbhatla.fourkw.domain.GapDetector
 import com.sbhatla.fourkw.domain.GapInfo
@@ -39,7 +40,6 @@ import com.sbhatla.fourkw.domain.MINUTE
 import com.sbhatla.fourkw.domain.PhoneActivity
 import com.sbhatla.fourkw.domain.PhoneEventType
 import com.sbhatla.fourkw.domain.PhoneSignal
-import com.sbhatla.fourkw.domain.PlaceKind
 import com.sbhatla.fourkw.domain.ReportingDay
 import com.sbhatla.fourkw.domain.Subcategory
 import com.sbhatla.fourkw.domain.SubcategoryRow
@@ -106,7 +106,7 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
             minDwellMinutes = config.placeMinDwellMinutes,
             now = unlockAt,
         )
-        val onVacation = VacationMode.away(fixes, places.home(), db.vacations().all().periods(unlockAt), config.placeMinDwellMinutes, unlockAt)
+        val onVacation = VacationMode.away(fixes, places, db.vacations().all().periods(unlockAt), config.placeMinDwellMinutes, unlockAt)
         val covered = slots.map { it.interval } + onVacation +
             db.activities().overlapping(idle.start, idle.end).map { Interval(it.startAt, it.endAt) } +
             db.gaps().overlapping(idle.start, idle.end).map { Interval(it.startAt, it.endAt) }
@@ -625,7 +625,7 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
 
     suspend fun markDeviceSynced(id: Long, at: Long) = db.devices().markSynced(id, at)
 
-    suspend fun markDeviceFailed(id: Long, error: String) = db.devices().markFailed(id, error)
+    suspend fun markDeviceFailed(id: Long, error: String, problem: SyncProblem?) = db.devices().markFailed(id, error, problem?.name)
 
     /**
      * Stores events read from one bucket, merged with earlier copies of the same events, so reading a stretch
@@ -643,20 +643,33 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
         }
     }
 
-    /** Every device's lane over [date]'s reporting day. */
+    /** Every computer's lane over [date]'s reporting day. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun observeDeviceLanes(date: LocalDate): Flow<List<DeviceLane>> = settings.config.flatMapLatest { config ->
-        val window = ReportingDay.bounds(date, ZoneId.systemDefault(), config.dayStartHour)
+    fun observeDeviceLanes(date: LocalDate): Flow<List<DeviceLane>> = settings.config.map { it.dayStartHour }.distinctUntilChanged().flatMapLatest { hour ->
+        val window = ReportingDay.bounds(date, ZoneId.systemDefault(), hour)
         combine(db.devices().observeAll(), db.devices().observeEventsOverlapping(window.start, window.end)) { devices, events ->
             val byDevice = events.groupBy { it.deviceId }
             devices.map { d ->
                 val signals = byDevice[d.id].orEmpty().mapNotNull { it.toSignal() }
                 val active = DeviceActivity.active(signals)
                 val apps = DeviceActivity.apps(signals, active)
-                DeviceLane(d.id, d.name, d.icon, active, apps, DeviceActivity.tints(DeviceActivity.totals(apps)), d.lastSyncAt)
+                DeviceLane(d.id, d.name, d.icon, active, apps, DeviceActivity.tints(DeviceActivity.totals(apps)), d.lastSyncAt, failing = d.lastError != null)
             }
         }
     }.flowOn(Dispatchers.Default)
+
+    /** This phone's app sessions over [date]'s reporting day, for its lane. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeAppSessions(date: LocalDate): Flow<List<AppSession>> = settings.config.map { it.dayStartHour }.distinctUntilChanged().flatMapLatest { hour ->
+        val window = ReportingDay.bounds(date, ZoneId.systemDefault(), hour)
+        db.appSessions().observeOverlapping(window.start, window.end).map { list -> list.map { AppSession(it.packageName, Interval(it.startAt, it.endAt)) } }
+    }
+
+    /** Puts the lanes in [order]: computers by id, and null where the phone's lane goes. */
+    suspend fun setLaneOrder(order: List<Long?>) {
+        db.withTransaction { order.filterNotNull().forEachIndexed { i, id -> db.devices().setPosition(id, i) } }
+        settings.update { it.copy(phoneLaneIndex = order.indexOf(null).coerceAtLeast(0)) }
+    }
 
     suspend fun newestPendingGap(): GapInfo? = observePendingGaps().first().firstOrNull()
 
@@ -667,7 +680,7 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
         combine(db.locations().observeBetween(current.startAt - VACATION_LOOKBACK_MS, Long.MAX_VALUE), observePlaces()) { fixes, places ->
             VacationStatus(
                 since = current.startAt,
-                backHomeAt = VacationMode.backHomeSince(fixes.map { it.toFix() }, places.home(), current.startAt, settings.config.value.placeMinDwellMinutes),
+                backHomeAt = VacationMode.backHomeSince(fixes.map { it.toFix() }, places, current.startAt, settings.config.value.placeMinDwellMinutes),
             )
         }
     }.flowOn(Dispatchers.Default)
@@ -696,7 +709,7 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
         val catalog = catalog()
         return VacationMode.backHomeSince(
             fixes = db.locations().between(vacation.startAt - VACATION_LOOKBACK_MS, Long.MAX_VALUE).map { it.toFix() },
-            home = db.places().all().map { it.toKnownPlace(catalog) }.home(),
+            places = db.places().all().map { it.toKnownPlace(catalog) },
             since = vacation.startAt,
             minDwellMinutes = settings.config.value.placeMinDwellMinutes,
         )
@@ -746,8 +759,6 @@ private fun List<WakeTimeEntity>.overrides(): Map<LocalDate, Long> = associate {
 private fun List<VacationEntity>.periods(now: Long): List<Interval> =
     mapNotNull { v -> (v.endAt ?: now).takeIf { it > v.startAt }?.let { Interval(v.startAt, it) } }
 
-private fun List<KnownPlace>.home(): KnownPlace? = firstOrNull { it.kind == PlaceKind.HOME }
-
 private fun Block.toEntity(now: Long) = ActivityEntity(
     categoryId = category.id,
     subcategoryId = subcategory?.id,
@@ -782,7 +793,7 @@ private fun DeviceEventEntity.toSignal(): DeviceSignal? = when (kind) {
     DeviceBucketKind.AFK -> away?.let { DeviceSignal.Presence(Interval(startAt, endAt), it) }
 }
 
-private fun DeviceEntity.toDevice() = Device(id, name, icon, baseUrl, hostname, awVersion, lastSyncAt, lastError)
+private fun DeviceEntity.toDevice() = Device(id, name, icon, baseUrl, awDeviceId, hostname, awVersion, lastSyncAt, lastError, problem)
 
 private fun PhoneEventEntity.toSignal() = PhoneSignal(at, type)
 

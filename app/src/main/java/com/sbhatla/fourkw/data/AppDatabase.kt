@@ -8,12 +8,24 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.TypeConverter
+import androidx.room.TypeConverters
 import androidx.room.Update
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.sbhatla.fourkw.domain.Builtin
 import com.sbhatla.fourkw.domain.PhoneEventType
+import com.sbhatla.fourkw.domain.SyncProblem
 import kotlinx.coroutines.flow.Flow
+
+/** A problem stored under a name this version doesn't know (one an older build used) reads as no known problem; its message is kept. */
+class ProblemConverter {
+    @TypeConverter
+    fun toProblem(name: String?): SyncProblem? = name?.let { n -> SyncProblem.entries.firstOrNull { it.name == n } }
+
+    @TypeConverter
+    fun fromProblem(problem: SyncProblem?): String? = problem?.name
+}
 
 @Dao
 interface PhoneEventDao {
@@ -248,14 +260,17 @@ interface DeviceDao {
     @Update
     suspend fun update(device: DeviceEntity)
 
+    @Query("UPDATE devices SET position = :position WHERE id = :id")
+    suspend fun setPosition(id: Long, position: Int)
+
     @Query("DELETE FROM devices WHERE id = :id")
     suspend fun delete(id: Long)
 
-    @Query("UPDATE devices SET lastSyncAt = :at, lastError = NULL WHERE id = :id")
+    @Query("UPDATE devices SET lastSyncAt = :at, lastError = NULL, problem = NULL WHERE id = :id")
     suspend fun markSynced(id: Long, at: Long)
 
-    @Query("UPDATE devices SET lastError = :error WHERE id = :id")
-    suspend fun markFailed(id: Long, error: String)
+    @Query("UPDATE devices SET lastError = :error, problem = :problem WHERE id = :id")
+    suspend fun markFailed(id: Long, error: String, problem: String?)
 
     @Query("SELECT * FROM device_buckets WHERE deviceId = :deviceId")
     suspend fun buckets(deviceId: Long): List<DeviceBucketEntity>
@@ -301,9 +316,10 @@ interface DeviceDao {
         DeviceBucketEntity::class,
         DeviceEventEntity::class,
     ],
-    version = 8,
+    version = 10,
     exportSchema = true,
 )
+@TypeConverters(ProblemConverter::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun phoneEvents(): PhoneEventDao
     abstract fun locations(): LocationDao
@@ -320,7 +336,7 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "4kw.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                 .addCallback(SeedBuiltins)
                 .build()
 
@@ -457,6 +473,34 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `device_events` ADD COLUMN `title` TEXT")
                 db.execSQL("UPDATE `device_buckets` SET `cursor` = NULL WHERE `kind` = 'WINDOW'")
+            }
+        }
+
+        /** Devices keep what kind of failure stopped the last read, and the phone address the last good read came from. */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `devices` ADD COLUMN `problem` TEXT")
+                db.execSQL("ALTER TABLE `devices` ADD COLUMN `readFromIp` TEXT")
+            }
+        }
+
+        /**
+         * Devices are read through Tailscale, where the phone's address no longer matters: `readFromIp` goes.
+         * SQLite before Android 13 can't drop a column, so the table is rebuilt with everything else kept.
+         */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE `devices_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, " +
+                        "`icon` TEXT NOT NULL, `baseUrl` TEXT NOT NULL, `awDeviceId` TEXT NOT NULL, `hostname` TEXT NOT NULL, " +
+                        "`awVersion` TEXT NOT NULL, `position` INTEGER NOT NULL, `addedAt` INTEGER NOT NULL, `lastSyncAt` INTEGER, " +
+                        "`lastError` TEXT, `problem` TEXT)",
+                )
+                val columns = "`id`, `name`, `icon`, `baseUrl`, `awDeviceId`, `hostname`, `awVersion`, `position`, `addedAt`, `lastSyncAt`, `lastError`, `problem`"
+                db.execSQL("INSERT INTO `devices_new` ($columns) SELECT $columns FROM `devices`")
+                db.execSQL("DROP TABLE `devices`")
+                db.execSQL("ALTER TABLE `devices_new` RENAME TO `devices`")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_devices_awDeviceId` ON `devices` (`awDeviceId`)")
             }
         }
     }

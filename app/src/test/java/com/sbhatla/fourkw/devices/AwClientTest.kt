@@ -11,43 +11,37 @@ class AwClientTest {
     private fun ms(iso: String) = Instant.parse(iso).toEpochMilli()
 
     @Test
-    fun `a bare address tries the setup's port, then ActivityWatch's own, and odd input is refused`() {
-        assertEquals(listOf("http://192.168.0.106:5601", "http://192.168.0.106:5600"), AwClient.baseUrls("192.168.0.106"))
-        assertEquals(listOf("http://192.168.0.106:5666"), AwClient.baseUrls(" 192.168.0.106:5666 "))
-        assertEquals(listOf("http://laptop.local:5600"), AwClient.baseUrls("http://laptop.local:5600/"))
-        assertEquals(emptyList<String>(), AwClient.baseUrls(""))
-        assertEquals(emptyList<String>(), AwClient.baseUrls("192.168.0.106:port"))
-        assertEquals(emptyList<String>(), AwClient.baseUrls("https://192.168.0.106"))
-        assertEquals(emptyList<String>(), AwClient.baseUrls("192.168.0.106/api"))
+    fun `a bare address reads Tailscale Serve's port, and odd input is refused`() {
+        assertEquals("http://100.101.102.103:5601", AwClient.baseUrl("100.101.102.103"))
+        assertEquals("http://100.101.102.103:5666", AwClient.baseUrl(" 100.101.102.103:5666 "))
+        assertEquals("http://laptop.tail1234.ts.net:5601", AwClient.baseUrl("http://laptop.tail1234.ts.net:5601/"))
+        assertNull(AwClient.baseUrl(""))
+        assertNull(AwClient.baseUrl("100.101.102.103:port"))
+        assertNull(AwClient.baseUrl("https://100.101.102.103"))
+        assertNull(AwClient.baseUrl("100.101.102.103/api"))
+        assertEquals("100.101.102.103", AwClient.host("http://100.101.102.103:5601"))
     }
 
     @Test
-    fun `the Wi-Fi search covers this phone's network but never more than a slash 24, and skips the phone`() {
-        val hosts = DeviceSync.neighbours("192.168.0.103", 24)
-        assertEquals(253, hosts.size)
-        assertEquals("192.168.0.1", hosts.first())
-        assertEquals("192.168.0.254", hosts.last())
-        assertEquals(false, "192.168.0.103" in hosts)
-        assertEquals(253, DeviceSync.neighbours("10.1.7.20", 16).size)
-        assertEquals(listOf("10.0.0.1", "10.0.0.2"), DeviceSync.neighbours("10.0.0.3", 29).take(2))
-        assertEquals(5, DeviceSync.neighbours("10.0.0.3", 29).size)
+    fun `tailnet addresses are Tailscale's 100 dot 64 slash 10 and MagicDNS names, nothing either side`() {
+        assertEquals(true, DeviceSetup.isTailnet("100.64.0.1"))
+        assertEquals(true, DeviceSetup.isTailnet("100.127.255.254"))
+        assertEquals(true, DeviceSetup.isTailnet("laptop.tail1234.ts.net"))
+        assertEquals(false, DeviceSetup.isTailnet("100.63.255.255"))
+        assertEquals(false, DeviceSetup.isTailnet("100.128.0.1"))
+        assertEquals(false, DeviceSetup.isTailnet("192.168.0.6"))
+        assertEquals(false, DeviceSetup.isTailnet("100.64.0"))
+        assertEquals(false, DeviceSetup.isTailnet("100.64.0.256"))
     }
 
     @Test
-    fun `every setup forwards 5601 to ActivityWatch for this phone only`() {
+    fun `every setup serves 5601 to ActivityWatch over Tailscale and prints the computer's address`() {
         for (os in DeviceSetup.Os.entries) {
-            val script = DeviceSetup.script(os, "192.168.0.103")
-            assertEquals(os.name, true, "5601" in script && "127.0.0.1" in script && "5600" in script)
-            assertEquals(os.name, true, "192.168.0.103" in script)
+            val script = DeviceSetup.script(os)
+            assertEquals(os.name, true, "tailscale serve --bg --tcp 5601 tcp://localhost:5600" in script)
+            // The address comes last, after serving worked, so it is what the owner types into 4kw.
+            assertEquals(os.name, true, script.trimEnd().endsWith("tailscale ip -4"))
         }
-        val windows = DeviceSetup.script(DeviceSetup.Os.WINDOWS, "192.168.0.103")
-        // Running it again replaces the earlier forward and rule instead of failing or piling up rules.
-        assertEquals(true, windows.indexOf("portproxy delete") < windows.indexOf("portproxy add"))
-        assertEquals(true, windows.indexOf("Remove-NetFirewallRule") < windows.indexOf("New-NetFirewallRule"))
-        assertEquals(true, "-RemoteAddress 192.168.0.103" in windows)
-        // The heredoc ends on its own line, or the shell keeps reading.
-        assertEquals(true, DeviceSetup.script(DeviceSetup.Os.MAC, "192.168.0.103").lines().contains("EOF"))
-        assertEquals(true, "range=192.168.0.103/32" in DeviceSetup.script(DeviceSetup.Os.LINUX, "192.168.0.103"))
     }
 
     @Test

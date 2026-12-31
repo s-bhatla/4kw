@@ -45,7 +45,7 @@ import java.time.ZoneId
 private const val COLLAPSED = 5
 
 /**
- * What one computer was used for during a stretch of the day: how long it was in use, a strip of its apps
+ * What one device was used for during a stretch of the day: how long it was in use, a strip of its apps
  * across the stretch, and the list of apps and tabs in order. Evidence beside the day, never part of it.
  */
 @Composable
@@ -74,6 +74,7 @@ internal fun DeviceUseDetail(lane: DeviceLane, span: Interval) {
                     TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Show less" else "Show all ${uses.size}") }
                 }
             }
+            lane.isThisPhone && lane.apps.none { it.interval.overlaps(span) } -> Hint("Android's usage record has no apps for this time.")
             lane.apps.isEmpty() -> Hint("No window watcher there, so which apps were open isn't known.")
             else -> Hint("Only brief switches between apps, none open for a full minute.")
         }

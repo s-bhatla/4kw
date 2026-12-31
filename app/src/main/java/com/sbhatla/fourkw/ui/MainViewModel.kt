@@ -10,7 +10,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sbhatla.fourkw.app
-import com.sbhatla.fourkw.devices.DeviceSetup
 import com.sbhatla.fourkw.devices.DeviceSync
 import com.sbhatla.fourkw.devices.Probe
 import com.sbhatla.fourkw.domain.Block
@@ -20,6 +19,7 @@ import com.sbhatla.fourkw.domain.Category
 import com.sbhatla.fourkw.domain.Config
 import com.sbhatla.fourkw.domain.DayView
 import com.sbhatla.fourkw.domain.Device
+import com.sbhatla.fourkw.domain.DeviceActivity
 import com.sbhatla.fourkw.domain.DeviceIcon
 import com.sbhatla.fourkw.domain.DeviceLane
 import com.sbhatla.fourkw.domain.GapInfo
@@ -37,10 +37,12 @@ import com.sbhatla.fourkw.domain.KnownPlace
 import com.sbhatla.fourkw.domain.PlaceKind
 import com.sbhatla.fourkw.domain.Subcategory
 import com.sbhatla.fourkw.domain.VacationStatus
+import com.sbhatla.fourkw.tracking.AppLabels
 import com.sbhatla.fourkw.tracking.LocationTracker
 import com.sbhatla.fourkw.tracking.Notifications
 import com.sbhatla.fourkw.tracking.Tracking
 import com.sbhatla.fourkw.tracking.UsageSync
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -49,6 +51,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -140,10 +143,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flatMapLatest { repository.observeDay(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    private val appLabels = AppLabels(application)
+
+    /** Every lane beside the day, the phone's among the computers', in the owner's order. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val deviceLanes: StateFlow<List<DeviceLane>> = selectedDate
-        .flatMapLatest { repository.observeDeviceLanes(it) }
+    val lanes: StateFlow<List<DeviceLane>> = combine(
+        selectedDate.flatMapLatest { repository.observeDeviceLanes(it) },
+        combine(day, selectedDate.flatMapLatest { repository.observeAppSessions(it) }) { day, apps ->
+            day?.let { DeviceActivity.phoneLane(it.phoneSessions, apps, appLabels::of) }
+        },
+        config.map { it.phoneLaneIndex }.distinctUntilChanged(),
+    ) { computers, phone, phoneIndex -> if (phone == null) computers else DeviceActivity.ordered(computers, phone, phoneIndex) }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Moves [lane] [by] places along the lanes, left for negative. */
+    fun moveLane(lane: DeviceLane, by: Int) {
+        val order = lanes.value.toMutableList()
+        val from = order.indexOfFirst { it.id == lane.id }
+        val to = from + by
+        if (from < 0 || to !in order.indices) return
+        order.add(to, order.removeAt(from))
+        viewModelScope.launch { repository.setLaneOrder(order.map { if (it.isThisPhone) null else it.id }) }
+    }
 
     val devices: StateFlow<List<Device>> = repository.observeDevices()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -219,6 +241,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             Tracking.start(context)
             viewModelScope.launch { UsageSync.sync(context) }
         }
+        // Never Tailscale's activity here: it pauses 4kw, and resuming would start another sync.
         viewModelScope.launch { DeviceSync.syncAll(context) }
     }
 
@@ -226,7 +249,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun syncDevice(id: Long, onDone: (String?) -> Unit = {}) = viewModelScope.launch {
         syncingIds.update { it + id }
         val error = try {
-            DeviceSync.sync(context, id)
+            DeviceSync.sync(context, id, foreground = true)
         } finally {
             syncingIds.update { it - id }
         }
@@ -235,13 +258,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun probeDevice(address: String, onResult: (Probe) -> Unit) = viewModelScope.launch { onResult(DeviceSync.probe(context, address)) }
 
-    /** Every ActivityWatch this phone can read on its Wi-Fi. */
-    suspend fun search(): List<Probe.Found> = DeviceSync.search(context)
-
-    /** This phone's address on Wi-Fi, which a computer's setup lets in; null off Wi-Fi. */
-    fun phoneIp(): String? = DeviceSetup.phoneAddress(context)?.ip
-
-    /** Saves the device found by a probe and reads it straight away. */
+    /** Saves the device found by a probe and reads it straight away; a computer already added moves to the new address with its lane. */
     fun addDevice(found: Probe.Found, name: String, icon: DeviceIcon) = viewModelScope.launch {
         val id = repository.addDevice(name, icon, found.baseUrl, found.info.deviceId, found.info.hostname, found.info.version)
         syncDevice(id)

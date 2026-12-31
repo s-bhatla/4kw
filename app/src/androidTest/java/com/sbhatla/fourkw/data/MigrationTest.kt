@@ -73,7 +73,7 @@ class MigrationTest {
             InstrumentationRegistry.getInstrumentation().targetContext,
             AppDatabase::class.java,
             DB,
-        ).addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8)
+        ).addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10)
             .addCallback(AppDatabase.SeedBuiltins).build()
         kotlinx.coroutines.runBlocking {
             assertEquals(Builtin.CATEGORIES.map { it.id }.toSet(), db.catalog().categories().map { it.id }.toSet())
@@ -166,6 +166,80 @@ class MigrationTest {
             assertEquals("brave.exe", c.getString(0))
             assertEquals(true, c.isNull(1))
         }
+        db.close()
+    }
+
+    @Test
+    fun devicesKeepTheirFailureAndGainProblemAndPhoneAddress() {
+        helper.createDatabase(DB, 8).use { db ->
+            db.execSQL(
+                "INSERT INTO devices (name, icon, baseUrl, awDeviceId, hostname, awVersion, position, addedAt, lastSyncAt, lastError) " +
+                    "VALUES ('Laptop', 'WINDOWS', 'http://192.168.0.106:5601', 'b703', 'LAPTOP', 'v0.14.4', 0, 1, 500, 'No answer')",
+            )
+        }
+        val db = helper.runMigrationsAndValidate(DB, 9, true, AppDatabase.MIGRATION_8_9)
+        db.query("SELECT lastSyncAt, lastError, problem, readFromIp FROM devices").use { c ->
+            c.moveToFirst()
+            assertEquals(500L, c.getLong(0))
+            assertEquals("No answer", c.getString(1))
+            assertEquals(true, c.isNull(2))
+            assertEquals(true, c.isNull(3))
+        }
+        db.execSQL("UPDATE devices SET problem = 'NO_ANSWER', readFromIp = '192.168.0.103'")
+        db.query("SELECT problem, readFromIp FROM devices").use { c ->
+            c.moveToFirst()
+            assertEquals("NO_ANSWER", c.getString(0))
+            assertEquals("192.168.0.103", c.getString(1))
+        }
+        db.close()
+    }
+
+    @Test
+    fun devicesLoseThePhoneAddressAndKeepEverythingElse() {
+        helper.createDatabase(DB, 9).use { db ->
+            db.execSQL(
+                "INSERT INTO devices (name, icon, baseUrl, awDeviceId, hostname, awVersion, position, addedAt, lastSyncAt, lastError, problem, readFromIp) " +
+                    "VALUES ('Laptop', 'WINDOWS', 'http://192.168.0.6:5601', 'b703', 'LAPTOP', 'v0.14.4', 0, 1, 500, 'No answer', 'NO_ANSWER', '192.168.0.9')",
+            )
+        }
+        val db = helper.runMigrationsAndValidate(DB, 10, true, AppDatabase.MIGRATION_9_10)
+        db.query("SELECT id, name, baseUrl, awDeviceId, lastSyncAt, lastError, problem FROM devices").use { c ->
+            c.moveToFirst()
+            assertEquals(1L, c.getLong(0))
+            assertEquals("Laptop", c.getString(1))
+            assertEquals("http://192.168.0.6:5601", c.getString(2))
+            assertEquals("b703", c.getString(3))
+            assertEquals(500L, c.getLong(4))
+            assertEquals("No answer", c.getString(5))
+            assertEquals("NO_ANSWER", c.getString(6))
+        }
+        // The same ActivityWatch can still be added only once.
+        val duplicate = runCatching {
+            db.execSQL(
+                "INSERT INTO devices (name, icon, baseUrl, awDeviceId, hostname, awVersion, position, addedAt) " +
+                    "VALUES ('Again', 'WINDOWS', 'http://100.101.102.103:5601', 'b703', 'LAPTOP', 'v0.14.4', 1, 2)",
+            )
+        }
+        assertEquals(true, duplicate.isFailure)
+        db.close()
+    }
+
+    @Test
+    fun devicesWithAProblemNameNoLongerUsedStillOpen() {
+        helper.createDatabase(DB, 9).use { db ->
+            db.execSQL(
+                "INSERT INTO devices (name, icon, baseUrl, awDeviceId, hostname, awVersion, position, addedAt, lastSyncAt, lastError, problem, readFromIp) " +
+                    "VALUES ('Laptop', 'WINDOWS', 'http://192.168.0.6:5601', 'b703', 'LAPTOP', 'v0.14.4', 0, 1, 500, 'Not on this Wi-Fi', 'OFF_WIFI', NULL)",
+            )
+        }
+        val db = androidx.room.Room.databaseBuilder(
+            InstrumentationRegistry.getInstrumentation().targetContext,
+            AppDatabase::class.java,
+            DB,
+        ).addMigrations(AppDatabase.MIGRATION_9_10).build()
+        val device = kotlinx.coroutines.runBlocking { db.devices().all() }.single()
+        assertEquals("Not on this Wi-Fi", device.lastError)
+        assertEquals(null, device.problem)
         db.close()
     }
 

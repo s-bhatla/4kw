@@ -17,4 +17,6 @@ data class Config(
     val trackingEnabled: Boolean = false,
     /** The timeline shows the whole reporting day instead of only the waking hours. */
     val showWholeDay: Boolean = false,
+    /** How many computer lanes come before the phone's; first by default. */
+    val phoneLaneIndex: Int = 0,
 )

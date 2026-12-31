@@ -15,8 +15,6 @@ data class Slice(
     val block: Block?,
     /** The pending question covering this slice, when [kind] is PENDING. */
     val gap: GapInfo?,
-    /** Phone use inside this slice. */
-    val phoneMs: Long,
     val runId: Int,
     val runStart: Boolean,
     val runEnd: Boolean,
@@ -40,7 +38,7 @@ object RuledDay {
         val first = ((shown.start - origin) / SLICE_MS).toInt()
         val last = ((shown.end - 1 - origin) / SLICE_MS).toInt()
 
-        data class Raw(val interval: Interval, val kind: SliceKind, val block: Block?, val gap: GapInfo?, val phoneMs: Long)
+        data class Raw(val interval: Interval, val kind: SliceKind, val block: Block?, val gap: GapInfo?)
 
         val raws = (first..last).map { i ->
             // The first line starts when the shown part does, not at its line boundary.
@@ -55,8 +53,7 @@ object RuledDay {
                 block != null -> SliceKind.LIFE
                 else -> SliceKind.UNKNOWN
             }
-            val phoneMs = day.phoneSessions.sumOf { it.intersect(slice)?.durationMs ?: 0 }
-            Raw(slice, kind, block.takeIf { gap == null }, gap, phoneMs)
+            Raw(slice, kind, block.takeIf { gap == null }, gap)
         }
 
         fun sameRun(a: Raw, b: Raw) = a.kind == b.kind && when (a.kind) {
@@ -92,7 +89,6 @@ object RuledDay {
                 category = raw.block?.category,
                 block = raw.block,
                 gap = raw.gap,
-                phoneMs = raw.phoneMs,
                 runId = runIds[i],
                 runStart = i == 0 || runIds[i - 1] != runIds[i],
                 runEnd = i == raws.lastIndex || runIds[i + 1] != runIds[i],
