@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -31,6 +32,9 @@ import kotlinx.coroutines.launch
  * Some phones (this vivo among them) stop delivering the unlock broadcast, so while the screen is
  * on and locked the service also checks the lock screen itself; whichever notices first records the
  * unlock. Android's usage record later fills in exact unlock times and the apps used.
+ *
+ * Calls are noticed from the audio mode, which stays in a call mode for as long as a phone or internet call
+ * is on, whatever app is in front and whether the screen is on or off. Android 12 and later report its changes.
  */
 class TrackingService : Service() {
     /** Serialized so events are written and evaluated in arrival order. */
@@ -44,6 +48,8 @@ class TrackingService : Service() {
     private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var unlockWatch: Job? = null
     private var unlockedThisScreenOn = false
+    private var inCall = false
+    private var audioModes: AudioManager.OnModeChangedListener? = null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -87,6 +93,14 @@ class TrackingService : Service() {
         val interactive = getSystemService(PowerManager::class.java).isInteractive
         val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
         if (interactive && !locked) onUnlocked(now) else if (interactive) watchForUnlock()
+        // Started during a call: the restart above ended any call recorded before it, so this one starts now.
+        val audio = getSystemService(AudioManager::class.java)
+        onAudioMode(audio.mode)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val listener = AudioManager.OnModeChangedListener(::onAudioMode)
+            audio.addOnModeChangedListener(ContextCompat.getMainExecutor(this), listener)
+            audioModes = listener
+        }
         syncUsage()
         network.launch {
             while (true) {
@@ -100,6 +114,9 @@ class TrackingService : Service() {
 
     override fun onDestroy() {
         unregisterReceiver(receiver)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            audioModes?.let { getSystemService(AudioManager::class.java).removeOnModeChangedListener(it) }
+        }
         main.cancel()
         scope.cancel()
         network.cancel()
@@ -124,6 +141,14 @@ class TrackingService : Service() {
         unlockedThisScreenOn = true
         record(PhoneEventType.UNLOCK, at)
         unlockWatch?.cancel()
+    }
+
+    /** Phone calls use [AudioManager.MODE_IN_CALL]; WhatsApp, Meet and other internet calls [AudioManager.MODE_IN_COMMUNICATION]. */
+    private fun onAudioMode(mode: Int) {
+        val calling = mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION
+        if (calling == inCall) return
+        inCall = calling
+        record(if (calling) PhoneEventType.CALL_START else PhoneEventType.CALL_END, System.currentTimeMillis())
     }
 
     private fun syncUsage() {

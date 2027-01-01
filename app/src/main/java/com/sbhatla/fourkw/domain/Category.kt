@@ -52,6 +52,7 @@ object Builtin {
 
     const val GOING_OUT = "going-out"
     const val FRIENDS = "friends"
+    const val CALLS = "calls"
     const val GYM = "gym"
     const val YOUTUBE = "youtube"
     const val INSTAGRAM = "instagram"
@@ -85,6 +86,7 @@ object Builtin {
         SubcategoryRow(GOING_OUT, SOCIAL, "Going out", null, 0),
         SubcategoryRow(FRIENDS, SOCIAL, "Friends", null, 1),
         SubcategoryRow("family", SOCIAL, "Family", null, 2),
+        SubcategoryRow(CALLS, SOCIAL, "Calls", null, 3),
         SubcategoryRow(GYM, HEALTH, "Gym", null, 0),
         SubcategoryRow("walk", HEALTH, "Walk", null, 1),
         SubcategoryRow("running", HEALTH, "Running", null, 2),

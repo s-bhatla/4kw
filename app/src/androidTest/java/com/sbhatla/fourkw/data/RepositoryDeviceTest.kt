@@ -78,6 +78,22 @@ class RepositoryDeviceTest {
     }
 
     @Test
+    fun callsOnALockedPhoneAreNotAskedAbout() = runBlocking {
+        repository.recordPhoneEvent(PhoneEventType.TRACKING_STARTED, at(13))
+        repository.recordPhoneEvent(PhoneEventType.UNLOCK, at(13, 1))
+        repository.recordPhoneEvent(PhoneEventType.CALL_START, at(14, 5))
+        repository.recordPhoneEvent(PhoneEventType.CALL_END, at(15, 50))
+        // Only the stretches either side of the call remain, and both are under the threshold.
+        assertTrue(idle(at(14), at(16)).isEmpty())
+
+        // Unlocked while still on the call: the call up to the unlock is explained, the hour before it is not.
+        repository.recordPhoneEvent(PhoneEventType.SCREEN_OFF, at(17))
+        repository.recordPhoneEvent(PhoneEventType.CALL_START, at(18))
+        repository.recordPhoneEvent(PhoneEventType.UNLOCK, at(18, 30))
+        assertEquals(listOf(Interval(at(17), at(18))), repository.detectGapsOnUnlock(at(18, 30)))
+    }
+
+    @Test
     fun lockScreenPeeksStillCountAsIdle() = runBlocking {
         repository.recordPhoneEvent(PhoneEventType.TRACKING_STARTED, at(13))
         repository.recordPhoneEvent(PhoneEventType.UNLOCK, at(13, 1))

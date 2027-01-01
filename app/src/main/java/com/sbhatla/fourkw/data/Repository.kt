@@ -93,7 +93,9 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
         val config = settings.config.value
         val zone = ZoneId.systemDefault()
         val signals = db.phoneEvents().between(unlockAt - IDLE_LOOKBACK_MS, unlockAt).map { it.toSignal() }
-        val idle = PhoneActivity.derive(signals, now = null).idles.lastOrNull { it.end == unlockAt } ?: return emptyList()
+        // A call still on at the unlock counts up to it.
+        val phone = PhoneActivity.derive(signals, now = unlockAt)
+        val idle = phone.idles.lastOrNull { it.end == unlockAt } ?: return emptyList()
 
         val catalog = catalog()
         // Far enough back to know whether the owner was already away when the idle period began.
@@ -107,7 +109,7 @@ class Repository(private val db: AppDatabase, val settings: Settings) {
             now = unlockAt,
         )
         val onVacation = VacationMode.away(fixes, places, db.vacations().all().periods(unlockAt), config.placeMinDwellMinutes, unlockAt)
-        val covered = slots.map { it.interval } + onVacation +
+        val covered = slots.map { it.interval } + onVacation + phone.calls +
             db.activities().overlapping(idle.start, idle.end).map { Interval(it.startAt, it.endAt) } +
             db.gaps().overlapping(idle.start, idle.end).map { Interval(it.startAt, it.endAt) }
 

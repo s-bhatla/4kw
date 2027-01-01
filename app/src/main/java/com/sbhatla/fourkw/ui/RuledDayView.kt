@@ -1239,6 +1239,7 @@ private fun RunDetail(
         BlockSource.APP -> "From app usage"
         BlockSource.PHONE -> "Phone was unlocked"
         BlockSource.VACATION -> "Away from Home with vacation mode on"
+        BlockSource.CALL -> "A call was on"
         null -> "Nothing observed explains this time"
     }
     Column(

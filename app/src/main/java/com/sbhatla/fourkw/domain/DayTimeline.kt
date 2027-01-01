@@ -4,7 +4,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 
-enum class BlockSource { MANUAL, SLEEP, LOCATION, APP, PHONE, VACATION }
+enum class BlockSource { MANUAL, SLEEP, LOCATION, APP, PHONE, VACATION, CALL }
 
 data class Block(
     val interval: Interval,
@@ -64,7 +64,7 @@ class Layers private constructor(
     private val cleared: List<Interval>,
 ) : DaySource {
 
-    /** Primary activities within [window]; manual > sleep > vacation > known place > out/away > categorized app > phone. */
+    /** Primary activities within [window]; manual > call > sleep > vacation > known place > out/away > categorized app > phone. */
     fun resolve(window: Interval): List<Block> =
         PrimaryLayer.resolve(window, ordered.map { layer -> layer.filter { it.interval.overlaps(window) } }, cleared.filter { it.overlaps(window) })
 
@@ -92,6 +92,10 @@ class Layers private constructor(
             vacations: List<Interval> = emptyList(),
         ): Layers {
             val phone = PhoneActivity.derive(signals, now)
+            val calls = catalog.subcategory(Builtin.CALLS)
+            val callBlocks = phone.calls.map {
+                Block(it, calls?.category ?: catalog.category(Builtin.SOCIAL), BlockSource.CALL, calls?.label ?: "Calls", subcategory = calls)
+            }
             val sleepCategory = catalog.category(Builtin.SLEEP)
             val sleep = phone.idles.filter { SleepRule.isSleep(it, config, zone) }
                 .map { Block(it, sleepCategory, BlockSource.SLEEP, sleepCategory.label) }
@@ -106,7 +110,7 @@ class Layers private constructor(
             val appBlocks = AppUsage.screenBlocks(apps, phone.sessions, catalog)
             val screen = catalog.category(Builtin.SCREEN)
             val phoneBlocks = phone.sessions.map { Block(it, screen, BlockSource.PHONE, "Phone") }
-            return Layers(phone, listOf(manual, sleep, vacationBlocks, placeBlocks, roamingBlocks, appBlocks, phoneBlocks), cleared)
+            return Layers(phone, listOf(manual, callBlocks, sleep, vacationBlocks, placeBlocks, roamingBlocks, appBlocks, phoneBlocks), cleared)
         }
     }
 }
